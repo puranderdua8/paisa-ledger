@@ -1,0 +1,50 @@
+[project]
+name = "paisa-ledger"
+version = "0.1.0.dev0"
+description = "Double-entry digital wallet backend: safe transfers, idempotency, nightly reconciliation, fraud rules and LLM statement Q&A."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.13,<3.15"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "psycopg[binary,pool]>=3.2.10",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "apscheduler>=3.11,<4",
+    "httpx>=0.28",
+    "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=1.0",
+    "pytest-repeat>=0.9.3",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "S608"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S608"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = [
+    "req(*ids): links a test to requirement IDs in requirements.yaml",
+    "live_llm: needs a running Ollama (skipped unless LIVE_LLM=1)",
+]
+addopts = "-ra"

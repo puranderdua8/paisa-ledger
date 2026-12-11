@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Local env & reports
+.env
+.reports/
+*.log
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Agent / AI-development notes live OUTSIDE this repository. Never commit them.
+AGENTS.md
+CLAUDE.md
+PLAN.md
+PROGRESS.md
+DECISIONS.md
+.claude/
+.cursor/
+paisa-ledger-notes/
