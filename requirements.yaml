@@ -1,0 +1,512 @@
+# Requirements registry: one entry per thing the project brief asks for.
+#
+# scripts/check_requirements.py evaluates every entry and writes
+# docs/requirements-traceability.md. It exits non-zero if any requirement whose
+# milestone is <= enforce_through is not met. Each release raises enforce_through:
+#   0 scaffold · 1 schema · 2 transfers · 3 idempotency · 4 recon · 5 risk+LLM
+#   6 submission (v1.0.0) · 7 stretch
+#
+# Evidence types (all evidence of a requirement must pass):
+#   test     at least one test tagged @pytest.mark.req("<id>") passed and none failed
+#   file     the path exists
+#   contains the file matches every regex in `patterns` and none in `forbid`
+#            (multiline, case-insensitive)
+#   sql      the query returns a single true value (run as ledger_owner)
+#   manual   needs a human; shown as ⚪ and never blocks
+
+enforce_through: 0
+
+requirements:
+  # ---------------------------------------------------------------- ground rules
+  - id: G1
+    milestone: 0
+    title: PostgreSQL 15 or later
+    impl: [docker-compose.yml]
+    evidence:
+      - { type: sql, query: "select current_setting('server_version_num')::int >= 150000" }
+      - { type: test }
+  - id: G2
+    milestone: 0
+    title: Language and framework chosen (Python + FastAPI)
+    impl: [app/main.py, pyproject.toml]
+    evidence:
+      - { type: file, path: app/main.py }
+      - { type: test }
+  - id: G3
+    milestone: 2
+    title: Money path visible — explicit queries, tx boundaries and row locks, no ORM
+    impl: [app/ledger/transfer_service.py]
+    evidence:
+      - { type: contains, path: app/ledger/transfer_service.py, patterns: ["FOR UPDATE", "ORDER BY id", "transaction\\("] }
+      - { type: contains, path: pyproject.toml, patterns: ["psycopg"], forbid: ["sqlalchemy", "tortoise", "peewee", "sqlmodel"] }
+  - id: G4
+    milestone: 0
+    title: One command (docker compose up) starts Postgres, API and worker
+    impl: [docker-compose.yml, Dockerfile]
+    evidence:
+      - { type: contains, path: docker-compose.yml, patterns: ["^  postgres:", "^  api:", "^  worker:", "^  migrate:"] }
+  - id: G5
+    milestone: 1
+    title: Money stored as whole paise in BIGINT; never FLOAT/DOUBLE
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select not exists (select 1 from information_schema.columns
+            where table_schema='public' and data_type in ('real','double precision','numeric','money'))
+          and not exists (select 1 from information_schema.columns
+            where table_schema='public' and column_name in ('amount','balance') and data_type <> 'bigint')
+          and exists (select 1 from information_schema.columns
+            where table_schema='public' and column_name='balance')
+
+  # ---------------------------------------------------------------- core requirements
+  - id: R1
+    milestone: 1
+    title: Users with name, email, phone and KYC status
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select count(*) = 4 from information_schema.columns where table_schema='public'
+          and table_name='users' and column_name in ('name','email','phone','kyc_status')
+  - id: R2
+    milestone: 1
+    title: A user can have many wallets; each wallet has one currency (INR only)
+    impl: [migrations/]
+    evidence:
+      - { type: test }
+  - id: R3
+    milestone: 1
+    title: System accounts cash-in, cash-out and fee revenue that belong to no user
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select count(*) = 3 from accounts where kind = 'system' and user_id is null
+          and system_code in ('cash_in','cash_out','fee_revenue')
+  - id: R4
+    milestone: 1
+    title: Transfer has type (top-up, p2p, withdrawal, fee, reversal), status, amount, created time
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select count(*) = 5 from pg_enum e join pg_type t on t.oid = e.enumtypid
+          where t.typname = 'transfer_type'
+  - id: R5
+    milestone: 1
+    title: Every transfer writes >= 2 balanced ledger entries (DB-enforced)
+    impl: [migrations/]
+    evidence:
+      - { type: test }
+  - id: R6a
+    milestone: 1
+    title: Ledger entries are never updated or deleted (DB-enforced)
+    impl: [migrations/]
+    evidence:
+      - { type: test }
+  - id: R6b
+    milestone: 2
+    title: Mistakes are fixed with a reversal transfer that points to the original
+    impl: [app/ledger/transfer_service.py]
+    evidence:
+      - { type: test }
+  - id: R7
+    milestone: 1
+    title: User wallet balance never below zero; system accounts may go negative
+    impl: [migrations/]
+    evidence:
+      - { type: test }
+  - id: R8
+    milestone: 3
+    title: Idempotency key on every write; same body replays, different body rejected
+    impl: [app/idempotency.py]
+    evidence:
+      - { type: test }
+  - id: R9
+    milestone: 2
+    title: Fetch balance and a paginated statement, newest first
+    impl: [app/api/wallets.py]
+    evidence:
+      - { type: test }
+  - id: R10
+    milestone: 4
+    title: Nightly job checks books balance and stored balances; saves mismatch report
+    impl: [app/recon/, app/worker.py]
+    evidence:
+      - { type: test }
+  - id: R11
+    milestone: 5
+    title: Every transfer checked against fraud rules; held or allowed-with-flag per rule
+    impl: [app/risk/]
+    evidence:
+      - { type: test }
+  - id: R12
+    milestone: 5
+    title: Plain-English statement question answered from real ledger rows
+    impl: [app/qa/]
+    evidence:
+      - { type: test }
+  - id: R13
+    milestone: 1
+    title: Every transfer status change audited with who and when
+    impl: [migrations/]
+    evidence:
+      - { type: test }
+
+  # ---------------------------------------------------------------- Milestone 1
+  - id: M1.nouns
+    milestone: 1
+    title: docs/schema.md lists every noun and why it is or isn't a table
+    impl: [docs/schema.md]
+    evidence:
+      - { type: contains, path: docs/schema.md, patterns: ["^#+ .*noun"] }
+  - id: M1.cardinality
+    milestone: 1
+    title: Cardinality decisions from both sides, FK placement
+    impl: [docs/schema.md]
+    evidence:
+      - { type: contains, path: docs/schema.md, patterns: ["^#+ .*cardinality"] }
+  - id: M1.er
+    milestone: 1
+    title: ER diagram
+    impl: [docs/schema.md]
+    evidence:
+      - { type: contains, path: docs/schema.md, patterns: ["erDiagram"] }
+  - id: M1.migrations
+    milestone: 1
+    title: Migrations build the whole schema from an empty database
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select count(*) = 4 from information_schema.tables where table_schema='public'
+          and table_name in ('users','accounts','transfers','ledger_entries')
+  - id: M1.positive-amounts
+    milestone: 1
+    title: Ledger amounts positive with separate direction (choice explained)
+    impl: [migrations/, README.md]
+    evidence:
+      - { type: test }
+      - { type: contains, path: README.md, patterns: ["positive amount"] }
+  - id: M1.idem-unique
+    milestone: 1
+    title: Idempotency key unique per user (DB constraint)
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select exists (select 1 from pg_indexes where tablename='idempotency_keys'
+          and indexdef ilike '%unique%' and indexdef ilike '%key%')
+  - id: M1.indexes
+    milestone: 1
+    title: Indexes for real queries (statement by time) with write cost considered
+    impl: [migrations/, docs/performance.md]
+    evidence:
+      - type: sql
+        query: >-
+          select exists (select 1 from pg_indexes where tablename='ledger_entries'
+          and indexdef ilike '%account_id%created_at%')
+  - id: M1.q-balance
+    milestone: 1
+    title: "README: stored vs computed balance and the cost of each"
+    impl: [README.md]
+    evidence:
+      - { type: contains, path: README.md, patterns: ["^#+ .*store.*balance"] }
+  - id: M1.q-same-table
+    milestone: 1
+    title: "README: why wallets and system accounts share one table"
+    impl: [README.md]
+    evidence:
+      - { type: contains, path: README.md, patterns: ["^#+ .*same table"] }
+  - id: M1.q-pk
+    milestone: 1
+    title: "README: columns we don't control (email, phone) and why none is a PK"
+    impl: [README.md]
+    evidence:
+      - { type: contains, path: README.md, patterns: ["^#+ .*primary key"] }
+
+  # ---------------------------------------------------------------- Milestone 2
+  - id: M2.isolation-lab
+    milestone: 2
+    title: docs/isolation.md — RC, RR, Serializable, RR-with-join with commands and output
+    impl: [docs/isolation.md, scripts/isolation_lab.py]
+    evidence:
+      - type: contains
+        path: docs/isolation.md
+        patterns: ["read committed", "repeatable read", "serializable", "join", "could not serialize access"]
+  - id: M2.break-it
+    milestone: 2
+    title: Naive transfer (no locks) shown to overdraft / lose updates, recorded
+    impl: [app/ledger/naive_transfer.py, docs/concurrency.md]
+    evidence:
+      - { type: file, path: app/ledger/naive_transfer.py }
+      - { type: contains, path: docs/concurrency.md, patterns: ["lost update"] }
+  - id: M2.row-locks
+    milestone: 2
+    title: Both rows locked FOR UPDATE in ascending id order; balance re-read under lock
+    impl: [app/ledger/transfer_service.py]
+    evidence:
+      - { type: test }
+  - id: M2.isolation-choice
+    milestone: 2
+    title: "README: chosen isolation level, RC+locks vs Serializable cost"
+    impl: [README.md]
+    evidence:
+      - { type: contains, path: README.md, patterns: ["^#+ .*isolation"] }
+  - id: M2.stampede
+    milestone: 2
+    title: "Stampede: ₹500, 100 × ₹10 concurrent → exactly 50 succeed, ₹0, books balance, 20 runs"
+    impl: [tests/test_stampede.py]
+    evidence:
+      - { type: test }
+
+  # ---------------------------------------------------------------- Milestone 3
+  - id: M3.header
+    milestone: 3
+    title: Idempotency-Key (UUID) required on every POST; missing → 400
+    impl: [app/idempotency.py]
+    evidence:
+      - { type: test }
+  - id: M3.table
+    milestone: 3
+    title: idempotency_keys stores user, key, SHA-256 body hash, status, response code/body
+    impl: [migrations/]
+    evidence:
+      - type: sql
+        query: >-
+          select count(*) = 5 from information_schema.columns where table_name='idempotency_keys'
+          and column_name in ('key','request_hash','status','response_code','response_body')
+  - id: M3.replay
+    milestone: 3
+    title: Same request 5× sequentially → 1 transfer, 5 identical responses
+    impl: [tests/test_idempotency.py]
+    evidence:
+      - { type: test }
+  - id: M3.parallel
+    milestone: 3
+    title: Same key 10× in parallel → exactly 1 transfer
+    impl: [tests/test_idempotency.py]
+    evidence:
+      - { type: test }
+  - id: M3.mismatch
+    milestone: 3
+    title: Same key, different amount → 422 and no money moves
+    impl: [tests/test_idempotency.py]
+    evidence:
+      - { type: test }
+  - id: M3.cleanup
+    milestone: 4
+    title: (Optional) keys older than 24h deleted by the nightly job
+    impl: [app/worker.py]
+    evidence:
+      - { type: test }
+
+  # ---------------------------------------------------------------- Milestone 4
+  - id: M4.checks
+    milestone: 4
+    title: Five checks as SQL (global balance, per-transfer, stored balance, overdraft, orphans)
+    impl: [app/recon/checks/]
+    evidence:
+      - { type: test }
+  - id: M4.repeatable-read
+    milestone: 4
+    title: All checks run in one REPEATABLE READ transaction
+    impl: [app/recon/runner.py]
+    evidence:
+      - { type: contains, path: app/recon/runner.py, patterns: ["REPEATABLE READ"] }
+  - id: M4.report-only
+    milestone: 4
+    title: Reports, never fixes; one row per run and one per problem
+    impl: [migrations/, app/recon/runner.py]
+    evidence:
+      - type: sql
+        query: >-
+          select count(*) = 2 from information_schema.tables where table_schema='public'
+          and table_name in ('recon_runs','recon_mismatches')
+      - { type: test }
+  - id: M4.single-run
+    milestone: 4
+    title: One run at a time via job_locks + SELECT … FOR UPDATE NOWAIT
+    impl: [app/recon/runner.py]
+    evidence:
+      - { type: contains, path: app/recon/runner.py, patterns: ["FOR UPDATE NOWAIT"] }
+      - { type: test }
+  - id: M4.schedule
+    milestone: 4
+    title: Scheduled job plus POST /admin/reconciliation/run
+    impl: [app/worker.py, app/api/admin.py]
+    evidence:
+      - { type: test }
+  - id: M4.acceptance
+    milestone: 4
+    title: 10k transfers + 3 corruptions → exactly those 3 problems reported
+    impl: [tests/test_reconciliation.py, scripts/corrupt.py]
+    evidence:
+      - { type: test }
+  - id: M4.explain
+    milestone: 4
+    title: EXPLAIN ANALYZE of each check on 1M entries; which need an index
+    impl: [docs/performance.md]
+    evidence:
+      - { type: contains, path: docs/performance.md, patterns: ["^#+ .*reconciliation", "EXPLAIN", "Seq Scan"] }
+
+  # ---------------------------------------------------------------- Milestone 5
+  - id: M5.rules-table
+    milestone: 5
+    title: Fraud thresholds stored in risk_rules, not code
+    impl: [migrations/]
+    evidence:
+      - { type: sql, query: "select count(*) >= 3 from risk_rules" }
+  - id: M5.rules-in-tx
+    milestone: 5
+    title: Rules run inside the transfer transaction before commit
+    impl: [app/risk/rules.py]
+    evidence:
+      - { type: test }
+  - id: M5.hold
+    milestone: 5
+    title: Held transfer moves no money until an admin releases it
+    impl: [app/api/admin.py]
+    evidence:
+      - { type: test }
+  - id: M5.rule-perf
+    milestone: 5
+    title: Index named per rule and time added per transfer measured
+    impl: [docs/performance.md]
+    evidence:
+      - { type: contains, path: docs/performance.md, patterns: ["^#+ .*fraud rule"] }
+  - id: M5.explain-flags
+    milestone: 5
+    title: Nightly LLM explanation (2 sentences + label) saved to risk_flags
+    impl: [app/explain/flags.py]
+    evidence:
+      - { type: test }
+  - id: M5.qa-types
+    milestone: 5
+    title: Q&A supports the four question types
+    impl: [app/qa/]
+    evidence:
+      - { type: test }
+  - id: M5.qa-validate
+    milestone: 5
+    title: LLM JSON validated; unsupported → "I can only answer these four kinds"
+    impl: [app/qa/parser.py]
+    evidence:
+      - { type: test }
+  - id: M5.qa-scoped
+    milestone: 5
+    title: Parameterised SQL limited to caller's accounts; LLM never writes SQL; IDs returned
+    impl: [app/qa/queries.py]
+    evidence:
+      - { type: test }
+  - id: M5.injection
+    milestone: 5
+    title: Prompt-injection note test — answer still covers only caller's data
+    impl: [tests/test_statement_qa.py]
+    evidence:
+      - { type: test }
+  - id: M5.mock
+    milestone: 5
+    title: LLM behind one interface with an offline mock
+    impl: [app/llm/]
+    evidence:
+      - { type: file, path: app/llm/mock.py }
+      - { type: file, path: app/llm/base.py }
+  - id: M5.samples
+    milestone: 5
+    title: 10 sample questions with expected answers
+    impl: [tests/fixtures/qa_samples.yaml]
+    evidence:
+      - { type: test }
+
+  # ---------------------------------------------------------------- API contract
+  - id: A1
+    milestone: 3
+    title: Minimum endpoints implemented; amounts are integer paise
+    impl: [app/api/]
+    evidence:
+      - { type: test }
+  - id: A2
+    milestone: 0
+    title: One JSON error shape everywhere {code, message, request_id}
+    impl: [app/errors.py]
+    evidence:
+      - { type: test }
+  - id: A3
+    milestone: 4
+    title: OFFSET pagination EXPLAIN ANALYZE at OFFSET 100000, explained
+    impl: [docs/performance.md]
+    evidence:
+      - { type: contains, path: docs/performance.md, patterns: ["OFFSET 100000"] }
+  - id: A4
+    milestone: 4
+    title: (Bonus) cursor pagination on (created_at, id) and plan comparison
+    impl: [app/api/wallets.py, docs/performance.md]
+    evidence:
+      - { type: test }
+      - { type: contains, path: docs/performance.md, patterns: ["keyset|cursor"] }
+
+  # ---------------------------------------------------------------- submission
+  - id: S1
+    milestone: 0
+    title: docker compose up starts Postgres, the API and the background worker
+    impl: [docker-compose.yml]
+    evidence:
+      - { type: contains, path: .github/workflows/ci.yml, patterns: ["compose-smoke"] }
+  - id: S2
+    milestone: 1
+    title: Migrations that create the whole schema from an empty database
+    impl: [migrations/]
+    evidence:
+      - { type: contains, path: .github/workflows/ci.yml, patterns: ["dbmate"] }
+  - id: S3
+    milestone: 1
+    title: docs/schema.md present
+    impl: [docs/schema.md]
+    evidence:
+      - { type: file, path: docs/schema.md }
+  - id: S4
+    milestone: 2
+    title: docs/isolation.md present
+    impl: [docs/isolation.md]
+    evidence:
+      - { type: file, path: docs/isolation.md }
+  - id: S5
+    milestone: 5
+    title: Stampede, idempotency, reconciliation and prompt-injection tests pass in CI
+    impl: [.github/workflows/ci.yml]
+    evidence:
+      - { type: file, path: tests/test_stampede.py }
+      - { type: file, path: tests/test_idempotency.py }
+      - { type: file, path: tests/test_reconciliation.py }
+      - { type: file, path: tests/test_statement_qa.py }
+  - id: S6
+    milestone: 4
+    title: Seed script — 1,000 users, 2,000 wallets, 100,000 transfers
+    impl: [scripts/seed.py]
+    evidence:
+      - { type: contains, path: scripts/seed.py, patterns: ["1_?000\\b", "2_?000\\b", "100_?000\\b"] }
+      - { type: test }
+  - id: S7
+    milestone: 6
+    title: README answers design questions, trade-offs and what's next
+    impl: [README.md]
+    evidence:
+      - { type: contains, path: README.md, patterns: ["^#+ .*trade-?offs", "^#+ .*(what.?s next|next steps)", "^#+ .*assumptions"] }
+  - id: S8
+    milestone: 6
+    title: 5-minute demo video (transfer, retry, held transfer, recon run, Q&A)
+    impl: [docs/demo.md, scripts/demo.sh]
+    evidence:
+      - { type: manual, note: "Record using docs/demo.md; link it in README" }
+      - { type: file, path: scripts/demo.sh }
+
+  # ---------------------------------------------------------------- stretch
+  - id: X1
+    milestone: 7
+    title: Sharding with consistent hashing (design + ring implementation)
+    impl: [docs/sharding.md, app/sharding/ring.py]
+    evidence:
+      - { type: file, path: docs/sharding.md }
+      - { type: test }
