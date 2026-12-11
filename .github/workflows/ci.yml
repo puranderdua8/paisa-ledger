@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PGPASSWORD: postgres
+  DATABASE_URL: postgresql://ledger_app:app@localhost:5432/paisa_test
+  OWNER_DATABASE_URL: postgresql://ledger_owner:owner@localhost:5432/paisa_test
+  LLM_PROVIDER: mock
+
+jobs:
+  commit-hygiene:
+    name: commits & tracked files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Conventional Commits, no attribution
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ] || [ -z "${{ github.event.before }}" ] || ! git cat-file -e "${{ github.event.before }}" 2>/dev/null; then
+            RANGE="HEAD"
+          else
+            RANGE="${{ github.event.before }}..${{ github.sha }}"
+          fi
+          python scripts/check_commits.py --range "$RANGE"
+      - name: No agent notes tracked
+        run: python scripts/check_commits.py --tree
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - name: Create roles and databases
+        run: psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f db/init/01-roles.sql
+      - name: Migrate empty database (dbmate)
+        run: |
+          docker run --rm --network host -v "$PWD/migrations:/migrations:ro" \
+            -e DBMATE_MIGRATIONS_DIR=/migrations -e DBMATE_NO_DUMP_SCHEMA=true \
+            ghcr.io/amacneil/dbmate:2 \
+            --url "postgres://ledger_owner:owner@localhost:5432/paisa_test?sslmode=disable" up
+      - name: Tests
+        run: uv run pytest
+      - name: Requirements compliance
+        if: always()
+        run: uv run python scripts/check_requirements.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: requirements-traceability
+          path: |
+            docs/requirements-traceability.md
+            .reports/
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    env:
+      LLM_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start postgres, migrate, api, worker
+        run: docker compose up -d --build api worker
+      - name: Wait for API health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/healthz; then echo; exit 0; fi
+            sleep 2
+          done
+          docker compose ps; docker compose logs; exit 1
+      - name: Worker is running
+        run: test "$(docker compose ps worker --format '{{.State}}')" = "running"
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

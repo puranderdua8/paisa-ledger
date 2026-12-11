@@ -1,0 +1,27 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-yaml
+      - id: check-added-large-files
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: commit-hygiene
+        name: conventional commit, no attribution
+        entry: python3 scripts/check_commits.py --message-file
+        language: system
+        stages: [commit-msg]
+      - id: no-agent-notes
+        name: agent notes must stay outside the repo
+        entry: python3 scripts/check_commits.py --tree
+        language: system
+        pass_filenames: false
+        always_run: true
