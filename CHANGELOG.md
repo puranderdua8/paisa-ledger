@@ -6,6 +6,22 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
+### Added
+- Fraud rules run inside the transfer transaction: large amount, velocity, first large payment
+  to a payee, and a daily limit without verified KYC. Thresholds live in `risk_rules` and can be
+  changed with `PATCH /admin/risk-rules/{code}`.
+- Admin review of held transfers: `GET /admin/transfers?status=held`, `release` and `reject`.
+- `POST /users/{id}/statement/ask`: four kinds of plain-English question, parsed by a local
+  model and answered by fixed SQL over the caller's own ledger entries.
+- Nightly explanation and label for each new fraud flag, which changes no transfer.
+- A model interface with an Ollama client and an offline mock.
+- Fraud-rule timings and index write cost in `docs/performance.md`.
+
+### Changed
+- A payment, top-up or withdrawal can now answer with `status: "held"`, having moved no money.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
