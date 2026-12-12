@@ -7,6 +7,8 @@ from contextvars import ContextVar
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg import errors as pg_errors
+from psycopg_pool import PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger(__name__)
@@ -64,6 +66,17 @@ def install_error_handling(app: FastAPI) -> None:
     async def http_error_handler(_: Request, exc: StarletteHTTPException):
         code = _HTTP_CODES.get(exc.status_code, "HTTP_ERROR")
         return JSONResponse(error_body(code, str(exc.detail)), status_code=exc.status_code)
+
+    @app.exception_handler(pg_errors.LockNotAvailable)
+    async def lock_timeout_handler(_: Request, __: pg_errors.LockNotAvailable):
+        # lock_timeout fired: the transaction rolled back, so nothing moved.
+        body = error_body("WALLET_BUSY", "the wallet is busy, retry shortly")
+        return JSONResponse(body, status_code=409, headers={"Retry-After": "1"})
+
+    @app.exception_handler(PoolTimeout)
+    async def pool_timeout_handler(_: Request, __: PoolTimeout):
+        body = error_body("OVERLOADED", "no database connection available, retry shortly")
+        return JSONResponse(body, status_code=503, headers={"Retry-After": "1"})
 
     @app.exception_handler(Exception)
     async def unhandled_handler(_: Request, exc: Exception):

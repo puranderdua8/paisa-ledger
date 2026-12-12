@@ -8,6 +8,7 @@ x-app-env: &app-env
   OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
   RECON_CRON: ${RECON_CRON:-0 2 * * *}
   LAB_MODE: ${LAB_MODE:-0}
+  WITHDRAWAL_FEE_PAISE: ${WITHDRAWAL_FEE_PAISE:-500}
 
 services:
   postgres:
