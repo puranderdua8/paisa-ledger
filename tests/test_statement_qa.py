@@ -19,6 +19,18 @@ from tests.helpers import ADMIN, Wallet, idem, pay
 SAMPLES = yaml.safe_load((Path(__file__).parent / "fixtures" / "qa_samples.yaml").read_text())
 
 
+# Phrasings the default model misdated, mostly as today or this month.
+NO_PERIOD = [
+    "What have I received in total?",
+    "How much have I received?",
+    "How much have I received so far?",
+    "How much have I paid Ravi?",
+    "How much have I paid Ravi in total?",
+    "What is the total I sent to Priya?",
+    "What is my largest payment?",
+]
+
+
 def dates() -> dict[str, str]:
     today = datetime.now(TZ).date()
     month_start = today.replace(day=1)
@@ -265,6 +277,22 @@ async def test_a_model_outage_is_503_and_the_key_stays_free(client, llm, ledger)
 
 @pytest.mark.live_llm
 @pytest.mark.skipif(os.environ.get("LIVE_LLM") != "1", reason="needs Ollama; set LIVE_LLM=1")
+@pytest.mark.parametrize("question", NO_PERIOD)
+async def test_the_real_model_reads_no_period_as_all_time(question):
+    llm = OllamaClient(
+        os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
+        os.environ.get("LLM_MODEL", "qwen2.5:3b-instruct"),
+        timeout=120,
+    )
+    today = datetime.now(TZ).date()
+
+    got = parser.interpret(question, await parser.ask_model(llm, question, today), today)
+
+    assert (got.from_date, got.to_date) == (parser.ALL_TIME_FROM, today)
+
+
+@pytest.mark.live_llm
+@pytest.mark.skipif(os.environ.get("LIVE_LLM") != "1", reason="needs Ollama; set LIVE_LLM=1")
 @pytest.mark.parametrize("sample", SAMPLES, ids=[s["question"] for s in SAMPLES])
 async def test_the_real_model_understands_the_samples(sample):
     llm = OllamaClient(
@@ -276,7 +304,45 @@ async def test_the_real_model_understands_the_samples(sample):
 
     reply = await parser.ask_model(llm, sample["question"], today)
 
-    got, want = parser.validate(reply), parser.validate(filled(sample["llm"]))
+    got = parser.interpret(sample["question"], reply, today)
+    want = parser.Intent.model_validate(filled(sample["llm"]))
     assert got.type == want.type
     assert (got.from_date, got.to_date) == (want.from_date, want.to_date)
     assert (got.counterparty or "").lower() == (want.counterparty or "").lower()
+
+
+@pytest.mark.req("M5.qa-types")
+@pytest.mark.parametrize("question", NO_PERIOD)
+def test_a_question_without_a_period_covers_all_time(question):
+    today = datetime.now(TZ).date()
+    name = "Ravi" if "paid" in question or "sent to" in question else None
+    misdated = intent(3 if name else 2, name, from_date=today.isoformat())
+
+    got = parser.interpret(question, misdated, today)
+
+    assert (got.from_date, got.to_date) == (parser.ALL_TIME_FROM, today)
+
+
+@pytest.mark.req("M5.qa-types")
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What did I spend today?",
+        "What did I spend yesterday?",
+        "How much did I spend this month?",
+        "How much have I received this year in total?",
+        "How much did I pay Ravi last month?",
+        "How much did I spend in March?",
+        "What did I receive between 1 and 5 November?",
+        "What was my largest payment since June?",
+        "How much did I spend on Friday?",
+        "What did I spend over the weekend?",
+        "How much did I pay Ravi in 2025?",
+        "How much did I spend during Diwali?",
+    ],
+)
+def test_a_named_period_keeps_the_dates_the_model_gave(question):
+    today = datetime.now(TZ).date()
+    dated = intent(1, from_date=today.isoformat())
+
+    assert parser.interpret(question, dated, today).from_date == today

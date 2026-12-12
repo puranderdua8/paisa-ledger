@@ -152,7 +152,9 @@ The model writes no SQL and never sees a row, a note or a name from the database
 malicious transfer note has nothing to reach. A wrong or hijacked model can at worst
 misread your own question; `interpreted_as` shows you how it did.
 
-A small local model does misread periods sometimes. The ten samples in
+A small local model does misread periods sometimes. The most common case, a question that
+names no period being read as today or this month, is settled in code: it always covers all
+time. The ten samples in
 [`tests/fixtures/qa_samples.yaml`](tests/fixtures/qa_samples.yaml) run against the mock in
 CI; `LIVE_LLM=1 uv run pytest -m live_llm` runs them against a real Ollama. If Ollama is
 down, the endpoint answers `503 LLM_UNAVAILABLE` and payments carry on.
