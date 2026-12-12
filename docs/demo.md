@@ -1,5 +1,7 @@
 # Demo
 
+[Watch the recorded demo](demo.mp4) (3½ minutes, no sound).
+
 [`scripts/demo.sh`](../scripts/demo.sh) runs the whole story against a live stack and stops
 at the first step that does not behave as described here. CI runs it on every change.
 

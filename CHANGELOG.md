@@ -6,6 +6,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The demo video (`docs/demo.mp4`), and the one command that runs every test
+  (`make test-docker`), both in the README.
+
 ## [1.0.1] - 2026-12-12
 
 ### Fixed

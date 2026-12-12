@@ -13,6 +13,12 @@ Money must never appear from nowhere, disappear, or move twice.
 Every requirement of the project brief is listed with its evidence in
 [docs/requirements-traceability.md](docs/requirements-traceability.md).
 
+## Demo video
+
+[**Watch the demo**](docs/demo.mp4) (3½ minutes, no sound): one transfer end to end, a retry,
+a held transfer and its release, a reconciliation run and a plain-English question, typed and
+run against a live stack. [docs/demo.md](docs/demo.md) shows how to run the same story yourself.
+
 ## Quick start
 
 ```bash

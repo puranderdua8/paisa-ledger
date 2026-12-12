@@ -497,9 +497,10 @@ requirements:
   - id: S8
     milestone: 6
     title: 5-minute demo video (transfer, retry, held transfer, recon run, Q&A)
-    impl: [docs/demo.md, scripts/demo.sh]
+    impl: [docs/demo.mp4, docs/demo.md, scripts/demo.sh]
     evidence:
-      - { type: manual, note: "Record using docs/demo.md; link it in README" }
+      - { type: file, path: docs/demo.mp4 }
+      - { type: contains, path: README.md, patterns: ["docs/demo\\.mp4"] }
       - { type: file, path: scripts/demo.sh }
 
   # ---------------------------------------------------------------- stretch
