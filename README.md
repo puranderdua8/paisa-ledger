@@ -13,6 +13,12 @@ Money must never appear from nowhere, disappear, or move twice.
 Every requirement of the project brief is listed with its evidence in
 [docs/requirements-traceability.md](docs/requirements-traceability.md).
 
+## Demo video
+
+[**Watch the demo**](docs/demo.mp4) (3½ minutes, no sound): one transfer end to end, a retry,
+a held transfer and its release, a reconciliation run and a plain-English question, typed and
+run against a live stack. [docs/demo.md](docs/demo.md) shows how to run the same story yourself.
+
 ## Quick start
 
 ```bash
@@ -36,6 +42,17 @@ scripts/demo.sh
 ```
 
 It needs `curl`, `jq` and `uuidgen`. [docs/demo.md](docs/demo.md) explains each step.
+
+## Run every test
+
+```bash
+make test-docker
+```
+
+From a fresh clone, this one command starts PostgreSQL, builds the schema in an empty test
+database and runs the whole suite in a container. It needs only Docker and `make`: no Python
+and no model. The stampede, idempotency, reconciliation and prompt-injection tests are all in
+it, and CI runs the same suite on every change. Tests that need a real model are skipped.
 
 ## How it fits together
 
@@ -188,6 +205,7 @@ Query plans and timings on a million entries are in [docs/performance.md](docs/p
 ```bash
 make db                   # postgres + migrations (dev and test databases)
 make test                 # pytest against paisa_test
+make test-docker          # the same, in a container, from a fresh clone
 make lint                 # ruff
 make verify-requirements  # tests + requirements compliance report
 make seed                 # load sample data into the development database
