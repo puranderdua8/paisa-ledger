@@ -23,6 +23,7 @@ RUN uv sync --frozen --no-install-project
 COPY tests ./tests
 COPY requirements.yaml ./
 COPY migrations ./migrations
+COPY db ./db
 
 FROM base AS runtime
 RUN useradd --system --uid 10001 app

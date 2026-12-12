@@ -10,6 +10,10 @@ os.environ.setdefault("DATABASE_URL", "postgresql://ledger_app:app@localhost:554
 os.environ.setdefault(
     "OWNER_DATABASE_URL", "postgresql://ledger_owner:owner@localhost:5544/paisa_test"
 )
+# Superuser, only to create the scratch databases some tests need.
+os.environ.setdefault(
+    "ADMIN_DATABASE_URL", "postgresql://postgres:postgres@localhost:5544/postgres"
+)
 os.environ["LLM_PROVIDER"] = "mock"
 
 import httpx  # noqa: E402

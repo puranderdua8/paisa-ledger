@@ -87,6 +87,7 @@ services:
     environment:
       DATABASE_URL: postgresql://ledger_app:app@postgres:5432/paisa_test
       OWNER_DATABASE_URL: postgresql://ledger_owner:owner@postgres:5432/paisa_test
+      ADMIN_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
       LLM_PROVIDER: mock
     command: ["pytest", "-q"]
     depends_on:
