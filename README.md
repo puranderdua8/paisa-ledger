@@ -61,7 +61,7 @@ transaction boundary and lock written out.
 | parallel spends cannot overdraw | `make db && make test ARGS=tests/test_stampede.py` | ₹500, 100 × ₹10 at once: exactly 50 succeed, 20 times over |
 | without the locks they can | `make break-it` | [docs/concurrency.md](docs/concurrency.md) |
 | a retry pays once | `make test ARGS=tests/test_idempotency.py` | 5 sequential and 10 parallel requests make 1 transfer |
-| reconciliation finds damage | `make seed recon corrupt recon` | 3 corruptions, `problem_count` 3 (damages the dev database for good) |
+| reconciliation finds damage | `make seed recon && make corrupt recon` | 3 corruptions, `problem_count` 3 (damages the dev database for good) |
 | a hostile note cannot leak data | `make test ARGS=tests/test_statement_qa.py` | the answer covers only the caller's rows |
 
 The `make` targets after the first row assume `make db` has run.
