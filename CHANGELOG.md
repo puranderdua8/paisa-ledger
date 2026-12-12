@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-12
+
+### Fixed
+- A statement question that names no period, such as "What have I received in total?", is now
+  answered over all time. The default model often read it as today or this month.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

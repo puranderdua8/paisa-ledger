@@ -12,7 +12,7 @@ EXPLANATION = {
 }
 UNSUPPORTED = {"type": 0, "from_date": None, "to_date": None, "counterparty": None}
 DEMO_QUESTION = "How much have I paid Ravi in total?"
-DEMO_REPLY = {"type": 3, "from_date": "1970-01-01", "to_date": "2999-12-31", "counterparty": "Ravi"}
+DEMO_REPLY = {"type": 3, "from_date": "1970-01-01", "to_date": "1970-01-01", "counterparty": "Ravi"}
 
 
 class MockLLM:

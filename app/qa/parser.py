@@ -4,6 +4,7 @@ The model sees the question and today's date. It sees no ledger rows, notes, nam
 and whatever it answers must pass the strict model below before any query runs.
 """
 
+import re
 from datetime import date, timedelta
 from typing import Annotated, Literal
 
@@ -21,6 +22,27 @@ KINDS = (
 UNSUPPORTED_MESSAGE = "I can only answer these four kinds of question: " + "; ".join(
     f"({n}) {kind}" for n, kind in enumerate(KINDS, 1)
 )
+
+ALL_TIME_FROM = date(1970, 1, 1)
+
+# Anything that may point to a time. It errs on the side of matching: a false match only
+# leaves the model's dates alone, while a missed period would be widened to all time.
+_PERIOD = re.compile(
+    r"\d|\b("
+    r"today|tonight|yesterday|tomorrow|morning|afternoon|evening|night|noon|now|"
+    r"(\w*day|week|weekend|fortnight|month|quarter|year|decade)(s|ly)?|daily|ytd|mtd|"
+    r"jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|"
+    r"oct(ober)?|nov(ember)?|dec(ember)?|mon|tue(s)?|wed|thu(rs)?|fri|sat|sun|"
+    r"this|last|past|previous|current(ly)?|recent(ly)?|lately|since|until|till|ago|"
+    r"before|after|between|during|from|date[ds]?|christmas|diwali|holi|eid|holidays?"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def names_a_period(question: str) -> bool:
+    return _PERIOD.search(question) is not None
+
 
 SCHEMA = {
     "type": "object",
@@ -83,11 +105,16 @@ class Intent(BaseModel):
         return self
 
 
-def validate(reply: dict) -> Intent:
+def interpret(question: str, reply: dict, today: date) -> Intent:
+    """The model's reply, validated. A question that names no period is about all time:
+    small models often answer it with today or this month, so code decides that case."""
     try:
-        return Intent.model_validate(reply)
+        intent = Intent.model_validate(reply)
     except ValidationError as exc:
         raise DomainError("UNSUPPORTED_QUESTION", UNSUPPORTED_MESSAGE) from exc
+    if names_a_period(question):
+        return intent
+    return intent.model_copy(update={"from_date": ALL_TIME_FROM, "to_date": today})
 
 
 async def ask_model(llm: LLMClient, question: str, today: date) -> dict:

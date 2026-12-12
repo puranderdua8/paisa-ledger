@@ -34,8 +34,9 @@ async def ask(
 
     # Before the transaction: a slow model must not hold a database connection. If it is
     # down, nothing is saved and the same key can be retried.
+    today = datetime.now(queries.TZ).date()
     try:
-        reply = await parser.ask_model(llm, body.question, datetime.now(queries.TZ).date())
+        reply = await parser.ask_model(llm, body.question, today)
     except LLMError as exc:
         log.warning("statement question not answered: %s", exc)
         raise DomainError(
@@ -46,7 +47,7 @@ async def ask(
         ) from exc
 
     async def operation(conn):
-        intent = parser.validate(reply)
+        intent = parser.interpret(body.question, reply, today)
         return await queries.answer(conn, caller, intent), None
 
     return await run_once(idem, caller=caller, body=body, operation=operation, success_status=200)
