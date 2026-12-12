@@ -6,7 +6,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
 ### Added
+- Double-entry schema: users, accounts (wallets and system accounts), transfers, ledger
+  entries, status history and idempotency keys, with indexes for the real queries.
+- Database-enforced invariants: non-negative wallet balances, balanced transfers checked at
+  commit, an append-only ledger, a fixed transfer lifecycle and a tamper-proof audit trail.
+- The `cash_in`, `cash_out` and `fee_revenue` system accounts.
+- `docs/schema.md` with an ER diagram, and the schema design answers in the README.
 - Project scaffold: FastAPI app with `/healthz`, a single error shape
   (`code`, `message`, `request_id`), and a psycopg 3 connection pool.
 - Docker Compose stack: PostgreSQL 17, dbmate migrations, API, worker, Ollama.
