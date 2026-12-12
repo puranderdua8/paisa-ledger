@@ -6,6 +6,19 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+### Added
+- The money path: top-up, wallet-to-wallet payment, withdrawal with a linked fee, and
+  reversal, in READ COMMITTED transactions that lock accounts in ascending id order.
+- Endpoints for users, wallets, transfers, balance, a paginated statement and admin reversal.
+- A deliberately unsafe transfer (`LAB_MODE=1`, `scripts/break_it.py`) that shows lost updates.
+- `docs/isolation.md`, generated from two live psql sessions, and `docs/concurrency.md`.
+- Stampede test (100 concurrent payments, 20 runs) and locking tests.
+
+### Known limitations
+- Writes are not idempotent yet: retrying a `POST` can move money twice.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

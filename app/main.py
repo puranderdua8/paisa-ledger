@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
+from app.api import admin, lab, transfers, users, wallets
 from app.config import get_settings
 from app.db import close_pool, get_pool, open_pool
 from app.errors import DomainError, install_error_handling
@@ -22,6 +23,10 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="paisa-ledger", version=__version__, lifespan=lifespan)
     install_error_handling(app)
+    for router in (users.router, wallets.router, transfers.router, admin.router):
+        app.include_router(router)
+    if get_settings().lab_mode:
+        app.include_router(lab.router)
 
     @app.get("/healthz")
     async def healthz():

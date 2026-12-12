@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,9 @@ class Settings(BaseSettings):
 
     admin_token: str = "dev-admin-token"
     lab_mode: bool = False
+
+    # Flat fee charged on each withdrawal (assumption; 0 turns it off).
+    withdrawal_fee_paise: int = Field(default=500, ge=0)
 
     llm_provider: Literal["mock", "ollama"] = "mock"
     llm_model: str = "qwen2.5:3b-instruct"

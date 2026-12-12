@@ -1,11 +1,17 @@
 """Connection pool. Callers open transactions explicitly; nothing here hides queries."""
 
+from psycopg import AsyncConnection, IsolationLevel
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from app.config import get_settings
 
 _pool: AsyncConnectionPool | None = None
+
+
+async def _configure(conn: AsyncConnection) -> None:
+    # The money path relies on READ COMMITTED + row locks; do not inherit a server default.
+    await conn.set_isolation_level(IsolationLevel.READ_COMMITTED)
 
 
 async def open_pool() -> AsyncConnectionPool:
@@ -17,6 +23,7 @@ async def open_pool() -> AsyncConnectionPool:
             min_size=s.db_pool_min,
             max_size=s.db_pool_max,
             kwargs={"row_factory": dict_row, "autocommit": True},
+            configure=_configure,
             open=False,
         )
         await _pool.open(wait=True, timeout=30)
