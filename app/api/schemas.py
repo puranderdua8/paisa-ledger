@@ -42,8 +42,34 @@ class TransferCreate(AmountRequest):
     to_wallet_id: Id
 
 
-class ReverseRequest(Request):
+class ReasonRequest(Request):
     reason: str | None = Field(default=None, max_length=280, pattern=NO_NUL)
+
+
+class AskRequest(Request):
+    question: str = Field(max_length=500, pattern=r"^[^\x00]*[^\x00\s][^\x00]*$")
+
+
+class RuleUpdate(Request):
+    enabled: bool | None = Field(default=None, strict=True)
+    params: dict | None = None
+
+
+class RuleOut(BaseModel):
+    code: str
+    description: str
+    action: str
+    enabled: bool
+    params: dict
+    updated_at: datetime
+
+
+class FlagOut(BaseModel):
+    rule_code: str
+    action: str
+    details: dict
+    explanation: str | None
+    llm_label: str | None
 
 
 class UserOut(BaseModel):
@@ -100,6 +126,14 @@ class TransferOut(BaseModel):
 
 class WithdrawalOut(TransferOut):
     fee: TransferOut | None = None
+
+
+class HeldTransferOut(TransferOut):
+    flags: list[FlagOut]
+
+
+class HeldTransfersOut(BaseModel):
+    transfers: list[HeldTransferOut]
 
 
 class MismatchOut(BaseModel):

@@ -68,6 +68,10 @@ async def run(mode: str, url: str, requests: int, amount: int, funds: int) -> di
     ) as pool:
         await pool.wait()
         async with pool.connection() as conn:
+            # Many payments from one wallet is the point here; the fraud rules would hold them.
+            cur = await conn.execute("SELECT code FROM risk_rules WHERE enabled")
+            enabled = [row["code"] for row in await cur.fetchall()]
+            await conn.execute("UPDATE risk_rules SET enabled = false")
             user_id, source = await new_wallet(conn)
             _, destination = await new_wallet(conn)
             await transfer_service.top_up(conn, user_id=user_id, wallet_id=source, amount=funds)
@@ -116,6 +120,9 @@ async def run(mode: str, url: str, requests: int, amount: int, funds: int) -> di
                 (source,),
             )
             balances = await cur.fetchone()
+            await conn.execute(
+                "UPDATE risk_rules SET enabled = true WHERE code = ANY(%s)", (enabled,)
+            )
 
     return {"mode": mode, "seconds": seconds, **outcomes, **balances}
 
