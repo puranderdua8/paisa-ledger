@@ -41,6 +41,41 @@ make hooks                # pre-commit + commit-msg hooks
 
 Requires Docker and [uv](https://docs.astral.sh/uv/). `make help` lists every target.
 
+## Design decisions & trade-offs
+
+The schema, cardinality and ER diagram are in [docs/schema.md](docs/schema.md).
+
+### Do we store the balance or compute it?
+
+Both. The ledger is the source of truth, and `accounts.balance` is updated in the same
+transaction that writes the entries.
+
+- **Storing it** makes a balance read a single row lookup, and lets a `CHECK` stop a wallet
+  from going negative. The cost is that every transfer updates the wallet row, so a busy
+  wallet becomes a point of contention, and the stored value could drift from the ledger.
+  Reconciliation exists to catch that drift.
+- **Computing it** can never disagree with the ledger, but each read sums the account's whole
+  history, so it gets slower as the wallet is used, and there is no row to constrain.
+
+### Why do wallets and system accounts share the same table?
+
+Both are places money sits. One `accounts` table gives every ledger entry a single foreign
+key target and lets one piece of code handle top-ups, payments, withdrawals and fees. The
+price is nullable columns (`user_id`, `system_code`), which a `CHECK` ties to `kind`.
+
+### Why are email and phone not the primary key?
+
+We do not control them: people change phone numbers and email addresses, and numbers are
+reissued to strangers. A primary key is copied into every referencing row and must never
+change, so users get a generated `bigint` id, while email and phone are `UNIQUE`.
+
+### Why a positive amount and a direction?
+
+Every entry holds a positive amount and says `debit` or `credit`, instead of using signed
+numbers. `CHECK (amount > 0)` is then enough to reject bad values, a sign mistake cannot
+silently reverse a payment, and it reads like ordinary accounting. A balance is credits
+minus debits, so `cash_in` goes negative as money enters: it mirrors what the wallets hold.
+
 ## Stack
 
 | Concern | Choice |
