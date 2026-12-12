@@ -20,8 +20,9 @@ Migrations in [`migrations/`](../migrations) build everything below from an empt
 | Reconciliation run | `recon_runs` | When it ran, who asked and how it ended. |
 | Mismatch | `recon_mismatches` | One per finding, so a report can be read later. |
 | Job lock | `job_locks` | A row to lock, so a job cannot overlap itself. |
-
-Fraud rules and risk flags get their own tables in the milestone that adds them.
+| Fraud rule | `risk_rules` | Thresholds and on/off switches change without a deploy. |
+| Fraud flag | `risk_flags` | One per rule a transfer tripped, with what the rule saw and its explanation. |
+| Question, answer | no | Answered from the ledger on request; only the idempotency key keeps the reply. |
 
 ## Cardinality
 
@@ -36,6 +37,8 @@ Fraud rules and risk flags get their own tables in the milestone that adds them.
 | transfer – fee | a transfer may have child fee transfers | a fee has at most 1 parent | `transfers.parent_transfer_id` |
 | run – mismatch | a run has 0..n mismatches | a mismatch belongs to 1 run | `recon_mismatches.run_id` |
 | mismatch – mismatch | a root cause explains 0..n symptoms | a symptom is explained by at most 1 | `recon_mismatches.explained_by_mismatch_id` |
+| transfer – flag | a transfer has 0..n flags, at most one per rule | a flag belongs to 1 transfer | `risk_flags.transfer_id` |
+| rule – flag | a rule raises 0..n flags | a flag comes from 1 rule | `risk_flags.rule_code` |
 | user – idempotency key | a user has 0..n keys | a key belongs to 1 user, or to the `admin` / `public` scope | `idempotency_keys.user_id` (nullable) |
 
 ## ER diagram
@@ -45,6 +48,8 @@ erDiagram
     users ||--o{ accounts : owns
     users |o--o{ idempotency_keys : sends
     recon_runs ||--o{ recon_mismatches : finds
+    transfers ||--o{ risk_flags : "flagged by"
+    risk_rules ||--o{ risk_flags : raises
     recon_mismatches |o--o{ recon_mismatches : explains
     accounts ||--o{ transfers : "source of"
     accounts ||--o{ transfers : "destination of"
@@ -91,6 +96,20 @@ erDiagram
         entry_direction direction
         bigint amount "paise, > 0"
         timestamptz created_at
+    }
+    risk_rules {
+        text code PK
+        text action "hold or flag"
+        boolean enabled
+        jsonb params
+    }
+    risk_flags {
+        bigint id PK
+        bigint transfer_id FK "unique with rule_code"
+        text rule_code FK
+        jsonb details
+        text explanation
+        text llm_label
     }
     transfer_status_history {
         bigint id PK
@@ -142,3 +161,5 @@ Each index serves a real query, and each one makes every insert slower.
 | `transfers (from_account_id, created_at) INCLUDE (amount, to_account_id)` | Velocity and daily-limit rules |
 | `transfers (created_at) WHERE status = 'held'` | Admin review queue |
 | `transfer_status_history (transfer_id)` | Audit lookup for one transfer |
+| `risk_flags (created_at) WHERE llm_label IS NULL` | Nightly explanation queue |
+| `risk_flags (transfer_id, rule_code)` unique | Flags of a transfer |

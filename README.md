@@ -45,7 +45,11 @@ action, the same one when retrying it.
 | `GET /transfers/{id}` | one transfer |
 | `GET /wallets/{id}/balance` | current balance |
 | `GET /wallets/{id}/statement?limit=&offset=` or `?cursor=` | entries, newest first |
+| `POST /users/{id}/statement/ask` | a question about your statement, in plain English |
+| `GET /admin/transfers?status=held` | transfers waiting for review, with their flags |
+| `POST /admin/transfers/{id}/release` or `/reject` | decide a held transfer |
 | `POST /admin/transfers/{id}/reverse` | undo a transfer with a compensating one |
+| `PATCH /admin/risk-rules/{code}` | change a fraud rule's thresholds, or turn it off |
 | `POST /admin/reconciliation/run` | check the books now |
 | `GET /admin/reconciliation/runs/{id}` | one run and everything it found |
 
@@ -60,6 +64,61 @@ What a `POST` with a key answers:
 | same key, different path or body | `422 IDEMPOTENCY_KEY_REUSED` |
 | same key while the first is still running | waits for it, then replays; after 5 s `409 IDEMPOTENCY_KEY_IN_PROGRESS` |
 | no key, or not a UUID | `400 IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` |
+
+## Fraud rules
+
+Every top-up, payment and withdrawal is checked inside its own transaction, after the wallet
+rows are locked, so parallel requests cannot slip under a limit together.
+
+| Rule | Trips when | Then | Applies to |
+|---|---|---|---|
+| `LARGE_AMOUNT` | above ₹50,000 | held | top-up, payment, withdrawal |
+| `VELOCITY` | more than 10 outgoing from a wallet in 10 minutes | held | payment, withdrawal |
+| `NEW_PAYEE_HIGH_VALUE` | first payment to that wallet, above ₹10,000 | flagged, still paid | payment |
+| `KYC_DAILY_LIMIT` | KYC not verified and over ₹10,000 sent today (IST) | held | payment, withdrawal |
+
+The numbers live in `risk_rules` and are changed with `PATCH`. New users have unverified
+KYC, and there is no verification endpoint, so the daily limit applies to everyone the API
+creates.
+
+A `held` transfer is recorded and audited but writes no ledger entries. An admin then
+releases it, which locks the wallets again and re-checks the balance, or rejects it. A held
+withdrawal holds its fee with it.
+
+Each night the worker asks the model to explain new flags in two sentences and label them
+`likely_ok`, `review` or `likely_fraud`. The label is advice to the reviewer: it never
+releases, rejects or holds anything. Rule timings are in
+[docs/performance.md](docs/performance.md).
+
+## Statement questions
+
+```bash
+curl -X POST localhost:8000/users/1/statement/ask -H 'X-User-Id: 1' \
+  -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' \
+  -d '{"question": "How much did I pay Ravi last month?"}'
+```
+
+Four kinds of question are answered: how much you **spent**, how much you **received**, how
+much you **paid a named person**, and your **largest payment**, each in a period. "Spent" is
+payments, withdrawals and fees. "Received" is payments from other people, not top-ups.
+Reversed transfers, held transfers and moves between your own wallets do not count.
+
+The reply carries the amount in paise, a sentence built by code, up to 100 transfer ids
+(with the full count) and how the question was understood.
+
+1. The model is sent only the question and today's date, and returns an intent as JSON.
+2. The intent must pass strict validation. Anything else is `422 UNSUPPORTED_QUESTION`.
+3. A fixed, parameterised query for that kind runs over ledger entries of the caller's own
+   wallets. A name is looked up only among people the caller has paid or been paid by.
+
+The model writes no SQL and never sees a row, a note or a name from the database, so a
+malicious transfer note has nothing to reach. A wrong or hijacked model can at worst
+misread your own question; `interpreted_as` shows you how it did.
+
+A small local model does misread periods sometimes. The ten samples in
+[`tests/fixtures/qa_samples.yaml`](tests/fixtures/qa_samples.yaml) run against the mock in
+CI; `LIVE_LLM=1 uv run pytest -m live_llm` runs them against a real Ollama. If Ollama is
+down, the endpoint answers `503 LLM_UNAVAILABLE` and payments carry on.
 
 ## Reconciliation
 
@@ -186,6 +245,19 @@ A balance that was also edited by hand does not add up that way, so it stays its
 
 The job never repairs anything: which side is wrong is a decision for a person.
 
+### Why do rules run inside the transaction?
+
+A check made before the transaction could be passed by many parallel requests at once. Under
+the wallet lock, each payment sees every earlier one. The daily limit is per user rather than
+per wallet, so it also locks an unverified user's row. The price is that rule queries lengthen
+the time the wallet is locked.
+
+### Why does a held transfer not reserve the money?
+
+A hold moves nothing, so there is nothing to undo if it is rejected. The cost is that the
+money can be spent while the transfer waits; release then finds too little and rejects it.
+Card-style reservations would need a `reserved` column beside the balance.
+
 ## Assumptions
 
 - An upstream gateway authenticates callers and sets `X-User-Id`. Admin routes use a shared
@@ -201,6 +273,13 @@ The job never repairs anything: which side is wrong is a decision for a person.
 - `POST /admin/reconciliation/run` waits for the run and returns the report. A second caller
   while one is running gets `409 RECON_ALREADY_RUNNING`.
 - The lab-only `/lab/naive-transfer` endpoint takes no key: it exists to be unsafe.
+- The brief did not fix the fraud rules, their thresholds or the four question types; the
+  ones above are our own choice.
+- Held transfers count towards the velocity and daily limits; rejected ones do not.
+- Releasing a held transfer overrides the rules; they are not run again.
+- Releasing a transfer the wallet can no longer cover rejects it, with status `200` and
+  `status: "rejected"`.
+- Reversals and fees are not checked by the rules: they are not the user's own decision.
 
 ## Stack
 
