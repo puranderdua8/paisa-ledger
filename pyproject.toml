@@ -1,6 +1,6 @@
 [project]
 name = "paisa-ledger"
-version = "0.5.0"
+version = "1.0.0"
 description = "Double-entry digital wallet backend: safe transfers, idempotency, nightly reconciliation, fraud rules and LLM statement Q&A."
 readme = "README.md"
 license = { text = "MIT" }

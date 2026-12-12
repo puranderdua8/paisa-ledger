@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-12
+
+### Added
+- `scripts/demo.sh`, an end-to-end run of a payment, a retry, a held transfer and its release,
+  reconciliation and a statement question, with a walkthrough in `docs/demo.md`. CI runs it
+  against the compose stack.
+- README: how the parts fit together, how to check each claim, and what comes next.
+- The mock model answers the demo's question, so the demo runs without Ollama.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added
