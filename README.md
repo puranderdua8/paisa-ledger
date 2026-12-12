@@ -44,8 +44,10 @@ action, the same one when retrying it.
 | `POST /transfers` | pay another wallet |
 | `GET /transfers/{id}` | one transfer |
 | `GET /wallets/{id}/balance` | current balance |
-| `GET /wallets/{id}/statement?limit=&offset=` | entries, newest first |
+| `GET /wallets/{id}/statement?limit=&offset=` or `?cursor=` | entries, newest first |
 | `POST /admin/transfers/{id}/reverse` | undo a transfer with a compensating one |
+| `POST /admin/reconciliation/run` | check the books now |
+| `GET /admin/reconciliation/runs/{id}` | one run and everything it found |
 
 Interactive docs are at http://localhost:8000/docs.
 
@@ -59,6 +61,30 @@ What a `POST` with a key answers:
 | same key while the first is still running | waits for it, then replays; after 5 s `409 IDEMPOTENCY_KEY_IN_PROGRESS` |
 | no key, or not a UUID | `400 IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` |
 
+## Reconciliation
+
+The worker checks the books every night at 02:00 India time (`RECON_CRON`). Five SQL checks
+in [`app/recon/checks/`](app/recon/checks) ask whether:
+
+1. debits equal credits across the whole ledger;
+2. every transfer's entries are exactly what the transfer says;
+3. every stored balance equals the one derived from the entries;
+4. no wallet is below zero according to its entries;
+5. there is no entry without a transfer, and no posted transfer without entries.
+
+To watch it catch something, against the development database:
+
+```bash
+make db
+make seed      # 1,000 users, 2,000 wallets, 100,000 transfers
+make recon     # status "ok"
+make corrupt   # alters one entry, deletes another, edits one balance. No undo.
+make recon     # problem_count 3; exits non-zero
+```
+
+`make down` keeps the database. `docker compose down -v` throws it away, damage and all.
+Query plans and timings on a million entries are in [docs/performance.md](docs/performance.md).
+
 ## Development
 
 ```bash
@@ -66,6 +92,9 @@ make db                   # postgres + migrations (dev and test databases)
 make test                 # pytest against paisa_test
 make lint                 # ruff
 make verify-requirements  # tests + requirements compliance report
+make seed                 # load sample data into the development database
+make recon                # reconcile it once
+make perf                 # regenerate docs/performance.md (about 5 minutes)
 make isolation-lab        # regenerate docs/isolation.md from two psql sessions
 make break-it             # naive vs serializable vs locked under load
 make hooks                # pre-commit + commit-msg hooks
@@ -140,6 +169,23 @@ transfer can be reversed once, a reversal cannot itself be reversed, and a rever
 overdraws a wallet: if the money has been spent, it is refused. A withdrawal and its fee are
 two transfers and are reversed separately.
 
+### Why is reconciliation one `REPEATABLE READ` transaction?
+
+The checks compare different tables. Under `READ COMMITTED` each statement would see a newer
+database, so a payment committing between two checks could look like missing money. In one
+`REPEATABLE READ` transaction all five see the same instant, and they take no locks that
+payments wait for. A row in `job_locks`, taken with `FOR UPDATE NOWAIT`, stops two runs
+overlapping.
+
+### Why does one bad entry count as one problem?
+
+Changing one amount also unbalances the global totals and makes that account's stored
+balance look wrong. All of these are saved, but a finding that another one fully explains
+points at it (`explained_by_mismatch_id`), and `problem_count` counts only the root causes.
+A balance that was also edited by hand does not add up that way, so it stays its own problem.
+
+The job never repairs anything: which side is wrong is a decision for a person.
+
 ## Assumptions
 
 - An upstream gateway authenticates callers and sets `X-User-Id`. Admin routes use a shared
@@ -150,6 +196,10 @@ two transfers and are reversed separately.
 - A single transfer is capped at 10¹² paise.
 - The idempotency responses in the table above are our own choice; the brief did not fix them.
   A request that fails validation (400) never claims its key.
+- "Three problems" after three corruptions means three root causes; the symptoms are still
+  listed.
+- `POST /admin/reconciliation/run` waits for the run and returns the report. A second caller
+  while one is running gets `409 RECON_ALREADY_RUNNING`.
 - The lab-only `/lab/naive-transfer` endpoint takes no key: it exists to be unsafe.
 
 ## Stack
