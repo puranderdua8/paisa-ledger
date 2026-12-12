@@ -7,7 +7,7 @@ export OWNER_DATABASE_URL ?= postgresql://ledger_owner:owner@localhost:$(PG_HOST
 ARGS ?=
 
 .PHONY: help up down logs ps db migrate migrate-down migrate-test test test-docker lint fmt \
-        verify-requirements hooks
+        verify-requirements hooks isolation-lab break-it
 
 help: ## Show targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-22s %s\n",$$1,$$2}'
@@ -56,6 +56,12 @@ fmt: ## Auto-format
 verify-requirements: ## Run tests, then check every requirement in requirements.yaml
 	-uv run pytest -q $(ARGS)
 	uv run python scripts/check_requirements.py
+
+isolation-lab: ## Regenerate docs/isolation.md from two live psql sessions (needs `make db`)
+	uv run python scripts/isolation_lab.py
+
+break-it: ## Naive vs serializable vs locked under 100 concurrent payments (uses paisa_test)
+	uv run python scripts/break_it.py $(ARGS)
 
 hooks: ## Install pre-commit and commit-msg hooks
 	uvx pre-commit install --hook-type pre-commit --hook-type commit-msg

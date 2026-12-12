@@ -29,6 +29,27 @@ depend on the LLM. To run without Ollama:
 LLM_PROVIDER=mock docker compose up --build postgres migrate api worker
 ```
 
+## API so far
+
+Amounts are integer paise. User routes take `X-User-Id`; admin routes take `X-Admin-Token`.
+
+| Method and path | Does |
+|---|---|
+| `POST /users` | create a user |
+| `POST /users/{id}/wallets` | open a wallet |
+| `POST /wallets/{id}/topup` | money in |
+| `POST /wallets/{id}/withdraw` | money out, plus the fee |
+| `POST /transfers` | pay another wallet |
+| `GET /transfers/{id}` | one transfer |
+| `GET /wallets/{id}/balance` | current balance |
+| `GET /wallets/{id}/statement?limit=&offset=` | entries, newest first |
+| `POST /admin/transfers/{id}/reverse` | undo a transfer with a compensating one |
+
+Interactive docs are at http://localhost:8000/docs.
+
+> Writes are not yet idempotent: retrying a `POST` can move money twice. `Idempotency-Key`
+> support is the next milestone.
+
 ## Development
 
 ```bash
@@ -36,6 +57,8 @@ make db                   # postgres + migrations (dev and test databases)
 make test                 # pytest against paisa_test
 make lint                 # ruff
 make verify-requirements  # tests + requirements compliance report
+make isolation-lab        # regenerate docs/isolation.md from two psql sessions
+make break-it             # naive vs serializable vs locked under load
 make hooks                # pre-commit + commit-msg hooks
 ```
 
@@ -75,6 +98,34 @@ Every entry holds a positive amount and says `debit` or `credit`, instead of usi
 numbers. `CHECK (amount > 0)` is then enough to reject bad values, a sign mistake cannot
 silently reverse a payment, and it reads like ordinary accounting. A balance is credits
 minus debits, so `cash_in` goes negative as money enters: it mirrors what the wallets hold.
+
+### Which isolation level, and why?
+
+`READ COMMITTED` with `SELECT ... FOR UPDATE` on every account a transfer touches, taken in
+ascending id order. Each rule is about rows known in advance, so locking them is enough, and
+a waiting payment re-reads the committed balance instead of failing.
+
+`SERIALIZABLE` would also be correct, but aborts conflicting transactions for the caller to
+retry: with 1,000 concurrent payments from one wallet we measured about 19 retries per
+payment and 9× the run time. See [docs/concurrency.md](docs/concurrency.md) and
+[docs/isolation.md](docs/isolation.md). The price of locking is that a busy account is a
+queue, which is most visible on the shared system accounts.
+
+### How are mistakes corrected?
+
+With a `reversal` transfer that points at the original, which is then marked `reversed`. A
+transfer can be reversed once, a reversal cannot itself be reversed, and a reversal never
+overdraws a wallet: if the money has been spent, it is refused. A withdrawal and its fee are
+two transfers and are reversed separately.
+
+## Assumptions
+
+- An upstream gateway authenticates callers and sets `X-User-Id`. Admin routes use a shared
+  token.
+- A top-up is requested by the wallet's owner; there is no payment-gateway callback.
+- A withdrawal costs a flat fee (`WITHDRAWAL_FEE_PAISE`, default ₹5), recorded as its own
+  `fee` transfer linked to the withdrawal.
+- A single transfer is capped at 10¹² paise.
 
 ## Stack
 
