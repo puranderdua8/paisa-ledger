@@ -10,9 +10,8 @@ Money must never appear from nowhere, disappear, or move twice.
 - **Fraud rules:** suspicious transfers are held for review.
 - **Plain-English statement Q&A:** a local LLM (Ollama) parses the question; the answer comes from real ledger rows.
 
-> **Status:** under active development. See [CHANGELOG.md](CHANGELOG.md) for released
-> milestones and [docs/requirements-traceability.md](docs/requirements-traceability.md) for
-> requirement-by-requirement evidence.
+Every requirement of the project brief is listed with its evidence in
+[docs/requirements-traceability.md](docs/requirements-traceability.md).
 
 ## Quick start
 
@@ -29,7 +28,45 @@ depend on the LLM. To run without Ollama:
 LLM_PROVIDER=mock docker compose up --build postgres migrate api worker
 ```
 
-## API so far
+Then, in another terminal, see a payment, a retry, a held transfer, a reconciliation run and
+a statement question, end to end:
+
+```bash
+scripts/demo.sh
+```
+
+It needs `curl`, `jq` and `uuidgen`. [docs/demo.md](docs/demo.md) explains each step.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  client -->|HTTP| api[API<br>FastAPI]
+  api --> db[(PostgreSQL 17<br>ledger + constraints)]
+  worker[Worker<br>nightly job] --> db
+  api -. question only .-> llm[Ollama]
+  worker -. flagged transfers .-> llm
+```
+
+The rules that protect money are in the database first: `CHECK` constraints, an append-only
+ledger, a balance check that runs at commit, and an application role that can change very
+little. The application is the second line of defence. The money path itself is one file,
+[`app/ledger/transfer_service.py`](app/ledger/transfer_service.py), with every statement,
+transaction boundary and lock written out.
+
+## Seeing the claims for yourself
+
+| Claim | Run | Look at |
+|---|---|---|
+| parallel spends cannot overdraw | `make db && make test ARGS=tests/test_stampede.py` | ₹500, 100 × ₹10 at once: exactly 50 succeed, 20 times over |
+| without the locks they can | `make break-it` | [docs/concurrency.md](docs/concurrency.md) |
+| a retry pays once | `make test ARGS=tests/test_idempotency.py` | 5 sequential and 10 parallel requests make 1 transfer |
+| reconciliation finds damage | `make seed recon corrupt recon` | 3 corruptions, `problem_count` 3 (damages the dev database for good) |
+| a hostile note cannot leak data | `make test ARGS=tests/test_statement_qa.py` | the answer covers only the caller's rows |
+
+The `make` targets after the first row assume `make db` has run.
+
+## API
 
 Amounts are integer paise. User routes take `X-User-Id`; admin routes take `X-Admin-Token`.
 Every `POST` also takes an `Idempotency-Key` header holding a UUID: a new one for each new
@@ -280,6 +317,22 @@ Card-style reservations would need a `reserved` column beside the balance.
 - Releasing a transfer the wallet can no longer cover rejects it, with status `200` and
   `status: "rejected"`.
 - Reversals and fees are not checked by the rules: they are not the user's own decision.
+
+## What's next
+
+Roughly in the order a real launch would need them:
+
+- **Real authentication**, in place of the trusted `X-User-Id` header and shared admin token,
+  with per-reviewer identities in the audit trail.
+- **A KYC verification flow**, so that the daily limit can be lifted for a user.
+- **Fund reservation for held transfers**, so that release cannot find the money gone.
+- **A payment-gateway callback for top-ups and withdrawals**, itself idempotent, instead of
+  the owner asking for them.
+- **Less contention on system accounts:** every top-up locks `cash_in`. Splitting it into
+  several sub-accounts, or posting to it asynchronously, would remove that queue.
+- **Operations:** rate limits, metrics, and an alert when reconciliation finds anything.
+- **Growth:** partition the ledger by time, then shard by user, with cross-shard payments as
+  a saga through suspense accounts.
 
 ## Stack
 
