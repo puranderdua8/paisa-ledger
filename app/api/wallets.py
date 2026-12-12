@@ -14,6 +14,7 @@ from app.auth import MAX_ID, current_user
 from app.config import get_settings
 from app.db import get_pool
 from app.errors import DomainError
+from app.idempotency import IdempotentRequest, require_idempotency_key, run_once
 from app.ledger import transfer_service
 
 router = APIRouter(prefix="/wallets", tags=["wallets"])
@@ -32,17 +33,29 @@ async def _own_wallet(conn, wallet_id: int, user_id: int) -> dict:
 
 
 @router.post("/{wallet_id}/topup", status_code=201, response_model=TransferOut)
-async def top_up(wallet_id: PathId, body: AmountRequest, caller: int = Depends(current_user)):
-    async with get_pool().connection() as conn:
+async def top_up(
+    wallet_id: PathId,
+    body: AmountRequest,
+    caller: int = Depends(current_user),
+    idem: IdempotentRequest = Depends(require_idempotency_key),
+):
+    async def operation(conn):
         transfer = await transfer_service.top_up(
             conn, user_id=caller, wallet_id=wallet_id, amount=body.amount_paise, note=body.note
         )
-    return TransferOut.from_row(transfer)
+        return TransferOut.from_row(transfer), transfer["id"]
+
+    return await run_once(idem, caller=caller, body=body, operation=operation)
 
 
 @router.post("/{wallet_id}/withdraw", status_code=201, response_model=WithdrawalOut)
-async def withdraw(wallet_id: PathId, body: AmountRequest, caller: int = Depends(current_user)):
-    async with get_pool().connection() as conn:
+async def withdraw(
+    wallet_id: PathId,
+    body: AmountRequest,
+    caller: int = Depends(current_user),
+    idem: IdempotentRequest = Depends(require_idempotency_key),
+):
+    async def operation(conn):
         withdrawal, fee = await transfer_service.withdraw(
             conn,
             user_id=caller,
@@ -51,10 +64,13 @@ async def withdraw(wallet_id: PathId, body: AmountRequest, caller: int = Depends
             fee=get_settings().withdrawal_fee_paise,
             note=body.note,
         )
-    return WithdrawalOut(
-        **TransferOut.from_row(withdrawal).model_dump(),
-        fee=TransferOut.from_row(fee) if fee else None,
-    )
+        result = WithdrawalOut(
+            **TransferOut.from_row(withdrawal).model_dump(),
+            fee=TransferOut.from_row(fee) if fee else None,
+        )
+        return result, withdrawal["id"]
+
+    return await run_once(idem, caller=caller, body=body, operation=operation)
 
 
 @router.get("/{wallet_id}/balance", response_model=BalanceOut)

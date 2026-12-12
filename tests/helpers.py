@@ -12,6 +12,11 @@ import httpx
 ADMIN = {"X-Admin-Token": "dev-admin-token"}
 
 
+def idem(headers: dict | None = None) -> dict:
+    """The headers plus a fresh Idempotency-Key: a new request, not a retry."""
+    return {**(headers or {}), "Idempotency-Key": str(uuid.uuid4())}
+
+
 @dataclass
 class Wallet:
     user_id: int
@@ -31,6 +36,7 @@ async def make_user(client: httpx.AsyncClient, name: str = "Asha") -> int:
             "email": f"{tag.hex}@example.com",
             "phone": f"+91{tag.int % 10**12:012d}",
         },
+        headers=idem(),
     )
     assert r.status_code == 201, r.text
     return r.json()["id"]
@@ -39,7 +45,9 @@ async def make_user(client: httpx.AsyncClient, name: str = "Asha") -> int:
 async def make_wallet(client: httpx.AsyncClient, funds: int = 0, label: str = "main") -> Wallet:
     user_id = await make_user(client)
     r = await client.post(
-        f"/users/{user_id}/wallets", json={"label": label}, headers={"X-User-Id": str(user_id)}
+        f"/users/{user_id}/wallets",
+        json={"label": label},
+        headers=idem({"X-User-Id": str(user_id)}),
     )
     assert r.status_code == 201, r.text
     wallet = Wallet(user_id=user_id, id=r.json()["id"])
@@ -51,7 +59,7 @@ async def make_wallet(client: httpx.AsyncClient, funds: int = 0, label: str = "m
 
 async def top_up(client, wallet: Wallet, amount: int):
     return await client.post(
-        f"/wallets/{wallet.id}/topup", json={"amount_paise": amount}, headers=wallet.auth
+        f"/wallets/{wallet.id}/topup", json={"amount_paise": amount}, headers=idem(wallet.auth)
     )
 
 
@@ -64,7 +72,7 @@ async def pay(client, source: Wallet, destination: Wallet, amount: int, **extra)
             "amount_paise": amount,
             **extra,
         },
-        headers=source.auth,
+        headers=idem(source.auth),
     )
 
 

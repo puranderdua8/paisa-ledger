@@ -17,8 +17,15 @@ request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
 
 class DomainError(Exception):
-    def __init__(self, code: str, message: str, status_code: int = 422):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status_code: int = 422,
+        headers: dict[str, str] | None = None,
+    ):
         super().__init__(message)
+        self.headers = headers
         self.code = code
         self.message = message
         self.status_code = status_code
@@ -53,7 +60,8 @@ def install_error_handling(app: FastAPI) -> None:
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(_: Request, exc: DomainError):
-        return JSONResponse(error_body(exc.code, exc.message), status_code=exc.status_code)
+        body = error_body(exc.code, exc.message)
+        return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_: Request, exc: RequestValidationError):

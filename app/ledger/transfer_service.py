@@ -12,7 +12,8 @@ Isolation is READ COMMITTED plus SELECT ... FOR UPDATE:
    accounts.balance is the backstop against an overdraft.
 
 Each public function opens its transaction with conn.transaction(). If the caller
-already has one open, psycopg makes it a SAVEPOINT instead.
+already has one open, psycopg makes it a SAVEPOINT instead. That is the case for API
+requests: app/idempotency.py owns the outer transaction and its COMMIT.
 """
 
 from dataclasses import dataclass

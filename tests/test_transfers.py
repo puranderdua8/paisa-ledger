@@ -6,7 +6,7 @@ from collections import Counter
 import pytest
 
 from tests.dbutil import derived_balance, query, stored_balance, transfers_from
-from tests.helpers import ADMIN, balance, make_user, make_wallet, pay, top_up
+from tests.helpers import ADMIN, balance, idem, make_user, make_wallet, pay, top_up
 
 FEE = 500
 
@@ -25,12 +25,14 @@ def assert_books(*wallets) -> None:
 
 
 async def reverse(client, transfer_id: int, **body):
-    return await client.post(f"/admin/transfers/{transfer_id}/reverse", json=body, headers=ADMIN)
+    return await client.post(
+        f"/admin/transfers/{transfer_id}/reverse", json=body, headers=idem(ADMIN)
+    )
 
 
 async def withdraw(client, wallet, amount: int):
     return await client.post(
-        f"/wallets/{wallet.id}/withdraw", json={"amount_paise": amount}, headers=wallet.auth
+        f"/wallets/{wallet.id}/withdraw", json={"amount_paise": amount}, headers=idem(wallet.auth)
     )
 
 
@@ -96,11 +98,13 @@ async def test_only_the_owner_can_spend_or_look(client):
     spend = await client.post(
         "/transfers",
         json={"from_wallet_id": a.id, "to_wallet_id": b.id, "amount_paise": 1},
-        headers=b.auth,
+        headers=idem(b.auth),
     )
     look = await client.get(f"/wallets/{a.id}/balance", headers=b.auth)
     statement = await client.get(f"/wallets/{a.id}/statement", headers=b.auth)
-    fill = await client.post(f"/wallets/{a.id}/topup", json={"amount_paise": 1}, headers=b.auth)
+    fill = await client.post(
+        f"/wallets/{a.id}/topup", json={"amount_paise": 1}, headers=idem(b.auth)
+    )
     transfer_id = (await pay(client, a, b, 1)).json()["id"]
     peek = await client.get(f"/transfers/{transfer_id}", headers=stranger.auth)
     anonymous = await client.get(f"/wallets/{a.id}/balance")
@@ -119,7 +123,7 @@ async def test_payee_must_be_another_user_wallet(client):
     to_system = await client.post(
         "/transfers",
         json={"from_wallet_id": a.id, "to_wallet_id": system_id, "amount_paise": 1},
-        headers=a.auth,
+        headers=idem(a.auth),
     )
 
     assert to_self.json()["code"] == "SAME_WALLET"
@@ -149,11 +153,11 @@ async def test_amount_must_be_a_positive_whole_number_of_paise(client, amount):
 async def test_duplicate_user_and_wallet_label(client):
     user = {"name": "Ravi", "email": f"ravi{await make_user(client)}@example.com"}
     user["phone"] = f"+9188{await make_user(client):010d}"
-    first = await client.post("/users", json=user)
-    again = await client.post("/users", json=user)
+    first = await client.post("/users", json=user, headers=idem())
+    again = await client.post("/users", json=user, headers=idem())
     wallet = await make_wallet(client)
     label = await client.post(
-        f"/users/{wallet.user_id}/wallets", json={"label": "main"}, headers=wallet.auth
+        f"/users/{wallet.user_id}/wallets", json={"label": "main"}, headers=idem(wallet.auth)
     )
 
     assert first.status_code == 201
