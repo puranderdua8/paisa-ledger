@@ -101,6 +101,8 @@ jobs:
           docker compose ps; docker compose logs; exit 1
       - name: Worker is running
         run: test "$(docker compose ps worker --format '{{.State}}')" = "running"
+      - name: End-to-end demo
+        run: scripts/demo.sh
       - name: Logs
         if: failure()
         run: docker compose logs
