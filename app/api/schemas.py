@@ -143,3 +143,4 @@ class StatementOut(BaseModel):
     offset: int
     entries: list[StatementLine]
     next_offset: int | None
+    next_cursor: str | None

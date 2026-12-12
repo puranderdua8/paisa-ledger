@@ -50,3 +50,37 @@ async def test_page_bounds_are_validated(client, params):
     a = await make_wallet(client)
     r = await client.get(f"/wallets/{a.id}/statement", params=params, headers=a.auth)
     assert r.status_code == 400
+
+
+@pytest.mark.req("A4")
+async def test_cursor_pages_cover_every_entry_once_even_as_new_ones_arrive(client):
+    a, b = await make_wallet(client, funds=10_000), await make_wallet(client)
+    for amount in range(1, 7):
+        await pay(client, a, b, amount)
+
+    page = await statement(client, a, limit=3)
+    seen = [e["amount_paise"] for e in page["entries"]]
+    # A newer entry would push an OFFSET page along by one; a cursor is unaffected.
+    await pay(client, a, b, 99)
+    while page["next_cursor"]:
+        page = await statement(client, a, limit=3, cursor=page["next_cursor"])
+        assert page["next_offset"] is None
+        seen += [e["amount_paise"] for e in page["entries"]]
+
+    assert seen == [6, 5, 4, 3, 2, 1, 10_000]
+
+
+@pytest.mark.req("A4")
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"cursor": "not-a-cursor"},
+        {"cursor": ""},
+        {"cursor": "MjAyNi0wMS0wMXwx"},  # a date without a time zone
+        {"cursor": "x", "offset": 3},
+    ],
+)
+async def test_bad_cursors_are_rejected(client, params):
+    a = await make_wallet(client)
+    r = await client.get(f"/wallets/{a.id}/statement", params=params, headers=a.auth)
+    assert r.status_code == 400
