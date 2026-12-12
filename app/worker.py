@@ -1,6 +1,6 @@
-"""Background worker: runs scheduled jobs (reconciliation, LLM flag explanations, key cleanup).
+"""Background worker: one nightly job that reconciles the books and drops expired keys.
 
-Jobs are registered here as the milestones land; see docs and requirements.yaml (M4, M5).
+The steps are independent: a failure in one is logged and the next still runs.
 """
 
 import asyncio
@@ -10,21 +10,32 @@ import signal
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from app import __version__
-from app.config import get_settings
-from app.db import close_pool, open_pool
+from app import __version__, idempotency
+from app.config import Settings, get_settings
+from app.db import close_pool, get_pool, open_pool
+from app.recon import runner
 
 log = logging.getLogger("paisa.worker")
 
 
 async def nightly() -> None:
-    log.info("nightly job tick (reconciliation lands in M4)")
+    try:
+        await runner.reconcile("scheduler")
+    except runner.AlreadyRunning:
+        log.warning("reconciliation skipped: a run is already in progress")
+    except Exception:
+        log.exception("reconciliation failed")
+
+    try:
+        async with get_pool().connection() as conn:
+            log.info(
+                "deleted %s expired idempotency key(s)", await idempotency.delete_expired(conn)
+            )
+    except Exception:
+        log.exception("idempotency key cleanup failed")
 
 
-async def main() -> None:
-    s = get_settings()
-    logging.basicConfig(level=s.log_level)
-    await open_pool()
+def build_scheduler(s: Settings) -> AsyncIOScheduler:
     scheduler = AsyncIOScheduler(timezone=s.scheduler_timezone)
     scheduler.add_job(
         nightly,
@@ -32,7 +43,16 @@ async def main() -> None:
         id="nightly",
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=3600,  # a busy or briefly suspended host still runs tonight's job
     )
+    return scheduler
+
+
+async def main() -> None:
+    s = get_settings()
+    logging.basicConfig(level=s.log_level)
+    await open_pool()
+    scheduler = build_scheduler(s)
     scheduler.start()
     log.info(
         "worker %s started; nightly cron=%r tz=%s", __version__, s.recon_cron, s.scheduler_timezone

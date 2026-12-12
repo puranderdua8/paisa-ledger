@@ -23,9 +23,12 @@ class DomainError(Exception):
         message: str,
         status_code: int = 422,
         headers: dict[str, str] | None = None,
+        retryable: bool = False,
     ):
         super().__init__(message)
         self.headers = headers
+        # True for "not now" answers: they are never saved against an Idempotency-Key.
+        self.retryable = retryable
         self.code = code
         self.message = message
         self.status_code = status_code

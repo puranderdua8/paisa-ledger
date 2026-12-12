@@ -6,6 +6,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Added
+- Nightly reconciliation in the worker, and `POST /admin/reconciliation/run` with
+  `GET /admin/reconciliation/runs/{id}`: five SQL checks in one `REPEATABLE READ` transaction,
+  one run at a time. It saves what it finds, links symptoms to their root cause, and repairs
+  nothing.
+- The nightly job deletes idempotency keys older than 24 hours.
+- Cursor pagination on the statement (`?cursor=`, `next_cursor`); `offset` still works.
+- `make seed`, `make recon`, `make corrupt` and `make perf`, with `docs/performance.md`.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

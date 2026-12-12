@@ -12,7 +12,8 @@
 5. COMMIT. The key, the money and the saved response become visible together.
 
 Any other error rolls back the whole transaction, key included, so the client can retry
-with the same key. A committed key is therefore always 'completed'.
+with the same key. A committed key is therefore always 'completed'. The nightly job
+deletes keys older than KEY_TTL.
 """
 
 import hashlib
@@ -34,6 +35,8 @@ from app.errors import DomainError, error_body
 
 # How long a duplicate waits for the request that holds the key before giving up.
 KEY_WAIT_TIMEOUT = "5s"
+# How long a key is remembered. A retry after this runs as a new request.
+KEY_TTL = "24 hours"
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
@@ -116,6 +119,8 @@ async def run_once(
                 result, transfer_id = await operation(conn)
             status_code, response = 201, result.model_dump(mode="json")
         except DomainError as exc:
+            if exc.retryable:
+                raise  # the whole transaction rolls back, so the key stays free
             status_code, response = exc.status_code, error_body(exc.code, exc.message)
             transfer_id = None
 
@@ -131,6 +136,14 @@ async def run_once(
 
     # Outside the block: the client hears nothing until COMMIT has succeeded.
     return JSONResponse(stored, status_code=status_code)
+
+
+async def delete_expired(conn: AsyncConnection) -> int:
+    """Forget keys older than the retry window. Returns how many were deleted."""
+    cur = await conn.execute(
+        "DELETE FROM idempotency_keys WHERE created_at < now() - %s::interval", (KEY_TTL,)
+    )
+    return cur.rowcount
 
 
 async def _replay(conn: AsyncConnection, scope: str, key: UUID, request_hash: str) -> JSONResponse:

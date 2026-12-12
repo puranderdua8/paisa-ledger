@@ -1,6 +1,6 @@
 [project]
 name = "paisa-ledger"
-version = "0.3.0"
+version = "0.4.0"
 description = "Double-entry digital wallet backend: safe transfers, idempotency, nightly reconciliation, fraud rules and LLM statement Q&A."
 readme = "README.md"
 license = { text = "MIT" }
@@ -40,6 +40,7 @@ ignore = ["B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

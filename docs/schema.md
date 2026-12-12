@@ -17,9 +17,11 @@ Migrations in [`migrations/`](../migrations) build everything below from an empt
 | Balance | no, a column | `accounts.balance`, always derivable from the entries. |
 | Statement | no | A query over `ledger_entries`; storing it would duplicate the ledger. |
 | Top-up, withdrawal, fee, reversal | no | Values of `transfers.type`. They share every column and rule. |
+| Reconciliation run | `recon_runs` | When it ran, who asked and how it ended. |
+| Mismatch | `recon_mismatches` | One per finding, so a report can be read later. |
+| Job lock | `job_locks` | A row to lock, so a job cannot overlap itself. |
 
-Fraud rules, risk flags and reconciliation runs get their own tables in the milestones that
-add those features.
+Fraud rules and risk flags get their own tables in the milestone that adds them.
 
 ## Cardinality
 
@@ -32,6 +34,8 @@ add those features.
 | transfer – status change | a transfer has 1..n changes | a change belongs to 1 transfer | `transfer_status_history.transfer_id` |
 | transfer – reversal | a transfer is reversed at most once | a reversal reverses exactly 1 transfer | `transfers.reverses_transfer_id` (unique) |
 | transfer – fee | a transfer may have child fee transfers | a fee has at most 1 parent | `transfers.parent_transfer_id` |
+| run – mismatch | a run has 0..n mismatches | a mismatch belongs to 1 run | `recon_mismatches.run_id` |
+| mismatch – mismatch | a root cause explains 0..n symptoms | a symptom is explained by at most 1 | `recon_mismatches.explained_by_mismatch_id` |
 | user – idempotency key | a user has 0..n keys | a key belongs to 1 user, or to the `admin` / `public` scope | `idempotency_keys.user_id` (nullable) |
 
 ## ER diagram
@@ -40,6 +44,8 @@ add those features.
 erDiagram
     users ||--o{ accounts : owns
     users |o--o{ idempotency_keys : sends
+    recon_runs ||--o{ recon_mismatches : finds
+    recon_mismatches |o--o{ recon_mismatches : explains
     accounts ||--o{ transfers : "source of"
     accounts ||--o{ transfers : "destination of"
     accounts ||--o{ ledger_entries : "moves on"
