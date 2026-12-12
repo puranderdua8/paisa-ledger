@@ -1,0 +1,39 @@
+# Ten sample questions. `llm` is what the model is taken to reply (the offline mock);
+# `answer_paise` and `interpreted_type` are what the API must then say, computed from the
+# ledger that tests/test_statement_qa.py builds. {month_start}, {today}, {last_month_start},
+# {last_month_end} are filled in by the test.
+#
+# The ledger, all made today: Meera tops up ₹10,000; pays Ravi Kumar ₹250 and ₹100, Sana
+# Sheikh ₹400; withdraws ₹500 (fee ₹5); receives ₹75 from Ravi and ₹25 from Sana; pays
+# Ravi ₹999 which is then reversed.
+
+- question: How much did I spend this month?
+  llm: {type: 1, from_date: "{month_start}", to_date: "{today}", counterparty: null}
+  answer_paise: 125500
+- question: What did I spend today?
+  llm: {type: 1, from_date: "{today}", to_date: "{today}", counterparty: null}
+  answer_paise: 125500
+- question: How much did I spend last month?
+  llm: {type: 1, from_date: "{last_month_start}", to_date: "{last_month_end}", counterparty: null}
+  answer_paise: 0
+- question: How much money did people send me this month?
+  llm: {type: 2, from_date: "{month_start}", to_date: "{today}", counterparty: null}
+  answer_paise: 10000
+- question: What have I received in total?
+  llm: {type: 2, from_date: "1970-01-01", to_date: "{today}", counterparty: null}
+  answer_paise: 10000
+- question: How much did I pay Ravi this month?
+  llm: {type: 3, from_date: "{month_start}", to_date: "{today}", counterparty: Ravi}
+  answer_paise: 35000
+- question: What have I paid Sana Sheikh so far?
+  llm: {type: 3, from_date: "1970-01-01", to_date: "{today}", counterparty: sana sheikh}
+  answer_paise: 40000
+- question: How much did I pay Ravi Kumar last month?
+  llm: {type: 3, from_date: "{last_month_start}", to_date: "{last_month_end}", counterparty: Ravi Kumar}
+  answer_paise: 0
+- question: What was my biggest payment this month?
+  llm: {type: 4, from_date: "{month_start}", to_date: "{today}", counterparty: null}
+  answer_paise: 50000
+- question: What is the largest payment I ever made?
+  llm: {type: 4, from_date: "1970-01-01", to_date: "{today}", counterparty: null}
+  answer_paise: 50000
