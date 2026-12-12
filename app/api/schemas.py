@@ -102,6 +102,29 @@ class WithdrawalOut(TransferOut):
     fee: TransferOut | None = None
 
 
+class MismatchOut(BaseModel):
+    id: int
+    check_name: str
+    entity_type: str
+    entity_id: int | None
+    expected: int
+    actual: int
+    details: dict
+    explained_by_mismatch_id: int | None
+
+
+class ReconRunOut(BaseModel):
+    id: int
+    triggered_by: str
+    status: str
+    started_at: datetime
+    finished_at: datetime
+    finding_count: int
+    problem_count: int
+    error: str | None
+    mismatches: list[MismatchOut]
+
+
 class StatementLine(BaseModel):
     entry_id: int
     transfer_id: int
