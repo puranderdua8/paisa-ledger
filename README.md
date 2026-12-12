@@ -32,6 +32,8 @@ LLM_PROVIDER=mock docker compose up --build postgres migrate api worker
 ## API so far
 
 Amounts are integer paise. User routes take `X-User-Id`; admin routes take `X-Admin-Token`.
+Every `POST` also takes an `Idempotency-Key` header holding a UUID: a new one for each new
+action, the same one when retrying it.
 
 | Method and path | Does |
 |---|---|
@@ -47,8 +49,15 @@ Amounts are integer paise. User routes take `X-User-Id`; admin routes take `X-Ad
 
 Interactive docs are at http://localhost:8000/docs.
 
-> Writes are not yet idempotent: retrying a `POST` can move money twice. `Idempotency-Key`
-> support is the next milestone.
+What a `POST` with a key answers:
+
+| Situation | Answer |
+|---|---|
+| first use of the key | the operation runs; its response is saved |
+| same key, same request, again | the saved status and body, unchanged; nothing runs |
+| same key, different path or body | `422 IDEMPOTENCY_KEY_REUSED` |
+| same key while the first is still running | waits for it, then replays; after 5 s `409 IDEMPOTENCY_KEY_IN_PROGRESS` |
+| no key, or not a UUID | `400 IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` |
 
 ## Development
 
@@ -111,6 +120,19 @@ payment and 9× the run time. See [docs/concurrency.md](docs/concurrency.md) and
 [docs/isolation.md](docs/isolation.md). The price of locking is that a busy account is a
 queue, which is most visible on the shared system accounts.
 
+### How is a retry kept from paying twice?
+
+The key is inserted into `idempotency_keys` in the same transaction as the money, before
+anything else is written, under `UNIQUE (scope, key)`. A concurrent twin blocks on that
+index entry until the first request commits, then replays its response. There is no
+"check, then insert" gap, and no window where money has moved but the key is not saved.
+
+A refusal such as `INSUFFICIENT_FUNDS` is an answer too: the work is rolled back to a
+savepoint and the 4xx is saved, so a retry gets the same result even if funds have arrived
+since. A crash, a server error or a lock timeout on a wallet (`409 WALLET_BUSY`) rolls back
+the key with everything else, so the same key can be retried. Keys are scoped per user, with one shared
+scope for admins and one for `POST /users`.
+
 ### How are mistakes corrected?
 
 With a `reversal` transfer that points at the original, which is then marked `reversed`. A
@@ -126,6 +148,9 @@ two transfers and are reversed separately.
 - A withdrawal costs a flat fee (`WITHDRAWAL_FEE_PAISE`, default ₹5), recorded as its own
   `fee` transfer linked to the withdrawal.
 - A single transfer is capped at 10¹² paise.
+- The idempotency responses in the table above are our own choice; the brief did not fix them.
+  A request that fails validation (400) never claims its key.
+- The lab-only `/lab/naive-transfer` endpoint takes no key: it exists to be unsafe.
 
 ## Stack
 

@@ -4,14 +4,19 @@ from app.api.schemas import PathId, TransferCreate, TransferOut
 from app.auth import current_user
 from app.db import get_pool
 from app.errors import DomainError
+from app.idempotency import IdempotentRequest, require_idempotency_key, run_once
 from app.ledger import transfer_service
 
 router = APIRouter(prefix="/transfers", tags=["transfers"])
 
 
 @router.post("", status_code=201, response_model=TransferOut)
-async def create_transfer(body: TransferCreate, caller: int = Depends(current_user)):
-    async with get_pool().connection() as conn:
+async def create_transfer(
+    body: TransferCreate,
+    caller: int = Depends(current_user),
+    idem: IdempotentRequest = Depends(require_idempotency_key),
+):
+    async def operation(conn):
         transfer = await transfer_service.pay(
             conn,
             user_id=caller,
@@ -20,7 +25,9 @@ async def create_transfer(body: TransferCreate, caller: int = Depends(current_us
             amount=body.amount_paise,
             note=body.note,
         )
-    return TransferOut.from_row(transfer)
+        return TransferOut.from_row(transfer), transfer["id"]
+
+    return await run_once(idem, caller=caller, body=body, operation=operation)
 
 
 @router.get("/{transfer_id}", response_model=TransferOut)

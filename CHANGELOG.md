@@ -6,6 +6,16 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- `Idempotency-Key` on every `POST`: the key is claimed in the same transaction as the work,
+  and retries replay the saved status and body. Refusals such as `INSUFFICIENT_FUNDS` are
+  replayed too; crashes and lock timeouts leave the key free for a retry.
+
+### Changed
+- **Breaking:** a `POST` without a UUID `Idempotency-Key` is now rejected with 400.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

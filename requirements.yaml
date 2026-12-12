@@ -14,7 +14,7 @@
 #   sql      the query returns a single true value (run as ledger_owner)
 #   manual   needs a human; shown as ⚪ and never blocks
 
-enforce_through: 2
+enforce_through: 3
 
 requirements:
   # ---------------------------------------------------------------- ground rules
