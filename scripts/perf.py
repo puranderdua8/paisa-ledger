@@ -4,13 +4,16 @@
 
 It builds a throwaway database `paisa_perf` with over a million ledger entries, runs
 EXPLAIN (ANALYZE, BUFFERS) on each reconciliation check and on the statement query, with
-and without the index in question, and writes docs/performance.md. It fails if Postgres
+and without the index in question, times each fraud rule and the write cost of the
+indexes, and writes docs/performance.md. It fails if Postgres
 did not behave the way the text says it does.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
+import statistics
 import sys
 import time
 from dataclasses import dataclass
@@ -23,7 +26,7 @@ import psycopg  # noqa: E402
 
 from app.api.wallets import PAGE_BY_CURSOR, PAGE_BY_OFFSET  # noqa: E402
 from app.recon.runner import CHECKS  # noqa: E402
-from scripts import scratch_db, seed  # noqa: E402
+from scripts import bench_rules, scratch_db, seed  # noqa: E402
 
 DOC = ROOT / "docs" / "performance.md"
 DB = "paisa_perf"
@@ -34,6 +37,16 @@ TRANSFER_INDEX = "ledger_entries_transfer_idx"
 TRIGGER_LOOKUP = (
     "SELECT count(*), count(DISTINCT direction) FROM ledger_entries WHERE transfer_id = %s"
 )
+
+
+SECONDARY_INDEXES = (
+    "ledger_entries_account_time_idx",
+    TRANSFER_INDEX,
+    "transfers_from_time_idx",
+    "transfers_held_idx",
+    "transfer_status_history_transfer_idx",
+)
+INSERTS = 20_000
 
 
 @dataclass
@@ -53,6 +66,30 @@ def without_index(conn, sql: str, params: tuple | None = None) -> Plan:
     with conn.transaction(force_rollback=True):
         conn.execute(f"DROP INDEX {TRANSFER_INDEX}")
         return explain(conn, sql, params)
+
+
+def insert_seconds(conn, drop: tuple[str, ...]) -> float:
+    """Time writing INSERTS payments (a transfer, its audit row, two entries), then undo."""
+    with conn.transaction(force_rollback=True):
+        conn.execute("SELECT set_config('app.actor', 'perf', true)")
+        for index in drop:
+            conn.execute(f"DROP INDEX {index}")
+        started = time.perf_counter()
+        conn.execute(
+            "WITH w AS (SELECT array_agg(id ORDER BY id) AS ids FROM accounts "
+            "            WHERE kind = 'user_wallet'), "
+            "t AS (INSERT INTO transfers (type, status, amount, from_account_id, "
+            "          to_account_id, initiated_by, posted_at) "
+            "      SELECT 'p2p', 'posted', 100, w.ids[1 + g %% 1000], w.ids[1001 + g %% 1000], "
+            "             'perf', now() FROM w, generate_series(1, %s) g "
+            "      RETURNING id, amount, from_account_id, to_account_id) "
+            "INSERT INTO ledger_entries (transfer_id, account_id, direction, amount) "
+            "SELECT id, from_account_id, 'debit'::entry_direction, amount FROM t "
+            "UNION ALL "
+            "SELECT id, to_account_id, 'credit'::entry_direction, amount FROM t",
+            (INSERTS,),
+        )
+        return time.perf_counter() - started
 
 
 def block(title: str, plan: Plan) -> str:
@@ -98,6 +135,15 @@ def measure() -> str:
         same = conn.execute(PAGE_BY_OFFSET, (wallet, size, depth)).fetchall()
         assert same == conn.execute(PAGE_BY_CURSOR, (wallet, *last_seen, size)).fetchall()
 
+        # alternate, so that neither case always runs on the more bloated tables
+        with_indexes, bare_indexes = [], []
+        for _ in range(5):
+            with_indexes.append(insert_seconds(conn, ()))
+            bare_indexes.append(insert_seconds(conn, SECONDARY_INDEXES))
+        indexed, unindexed = statistics.median(with_indexes), statistics.median(bare_indexes)
+
+    rule_times = asyncio.run(bench_rules.bench(scratch_db.owner_url(DB)))
+
     # The claims made below.
     for name in ("global_balance", "stored_balance", "overdraft", "orphans"):
         assert "Seq Scan on ledger_entries" in checks[name][0].text, name
@@ -109,6 +155,7 @@ def measure() -> str:
     assert lookup_bare.ms > 50 * lookup.ms
     assert "ledger_entries_account_time_idx" in keyset.text and keyset.ms * 20 < deep.ms
     assert "Seq Scan on ledger_entries" in deep.text and "external merge" in deep.text
+    assert indexed > unindexed
 
     rows = "\n".join(
         f"| {n}. `{name}` | {ms(with_.ms)} | {ms(bare.ms)} | "
@@ -190,7 +237,38 @@ new entries arrive between pages. `OFFSET` stays in the API for simple page numb
 
 {block("First page", first)}
 {block(f"OFFSET {depth}", deep)}
-{block("Cursor at the same depth", keyset)}"""
+{block("Cursor at the same depth", keyset)}
+## Fraud rule cost
+
+Time one rule adds to a transfer, over {bench_rules.RUNS} runs of its query, client round
+trip included. These run while the wallet rows are locked, so they also lengthen the queue
+on a busy wallet. The amount is above every threshold and the payee is new, so no rule
+returns early; the daily limit is measured for an unverified user.
+
+{bench_rules.table(rule_times)}
+
+`VELOCITY` and `KYC_DAILY_LIMIT` read only a time range of the index, so a long history does
+not slow them down. `NEW_PAYEE_HIGH_VALUE` looks for any earlier payment to that payee, and
+for a payee never paid before it has to pass every entry of the sender. It only runs above
+its threshold. An index on `(from_account_id, to_account_id)` would fix that, at the write
+cost measured below; it is not worth one yet. Fetching the enabled rules adds one more small
+query.
+
+## Index write cost
+
+{INSERTS:,} payments written in one statement (a transfer, its audit row and two entries
+each) into the loaded tables, median of 5:
+
+| Secondary indexes | Time | Payments per second |
+|---|---|---|
+| all {len(SECONDARY_INDEXES)} in place | {ms(indexed * 1000)} | {INSERTS / indexed:,.0f} |
+| dropped | {ms(unindexed * 1000)} | {INSERTS / unindexed:,.0f} |
+
+The indexes cost {indexed / unindexed - 1:.0%} more time to write. Primary keys, unique
+constraints, foreign keys and triggers are in place in both rows. That price buys the
+statement page, the balance check at every COMMIT, the fraud rules and the review queue;
+without the `transfer_id` index alone, the lookup above is {lookup_bare.ms / lookup.ms:,.0f}
+times slower."""
 
 
 def main() -> None:

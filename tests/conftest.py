@@ -17,6 +17,7 @@ os.environ.setdefault(
 os.environ["LLM_PROVIDER"] = "mock"
 
 import httpx  # noqa: E402
+import psycopg  # noqa: E402
 
 from app.main import app as fastapi_app  # noqa: E402
 
@@ -62,6 +63,20 @@ def pytest_sessionfinish(session):
 
 
 # --- fixtures -----------------------------------------------------------------
+
+
+def _set_rules(enabled: bool) -> None:
+    with psycopg.connect(os.environ["OWNER_DATABASE_URL"], autocommit=True) as conn:
+        conn.execute("UPDATE risk_rules SET enabled = %s", (enabled,))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def fraud_rules_off():
+    """The other tests fire many payments from one wallet on purpose, which the rules would
+    hold. tests/test_risk_rules.py switches them back on for itself."""
+    _set_rules(False)
+    yield
+    _set_rules(True)
 
 
 @pytest.fixture(scope="session")

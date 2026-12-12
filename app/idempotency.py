@@ -84,16 +84,39 @@ def _in_progress() -> DomainError:
     )
 
 
+def _scope(caller: int | Literal["admin", "public"]) -> str:
+    return f"user:{caller}" if isinstance(caller, int) else caller
+
+
+async def saved_response(
+    request: IdempotentRequest, *, caller: int | Literal["admin", "public"], body: BaseModel | None
+) -> JSONResponse | None:
+    """The stored answer if this key has already completed, else None.
+
+    For an endpoint that does something slow before `run_once` (calling the LLM), so that a
+    retry does not repeat it. Nothing is claimed: `run_once` still decides.
+    """
+    scope = _scope(caller)
+    async with get_pool().connection() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM idempotency_keys WHERE scope = %s AND key = %s", (scope, request.key)
+        )
+        if await cur.fetchone() is None:
+            return None
+        return await _replay(conn, scope, request.key, request.fingerprint(body))
+
+
 async def run_once(
     request: IdempotentRequest,
     *,
     caller: int | Literal["admin", "public"],
     body: BaseModel | None,
     operation: Operation,
+    success_status: int = 201,
 ) -> JSONResponse:
     """Run `operation` once per (caller, key) and answer every retry with its response."""
     user_id = caller if isinstance(caller, int) else None
-    scope = f"user:{caller}" if isinstance(caller, int) else caller
+    scope = _scope(caller)
     request_hash = request.fingerprint(body)
 
     async with get_pool().connection() as conn, conn.transaction():
@@ -117,7 +140,7 @@ async def run_once(
         try:
             async with conn.transaction():  # SAVEPOINT: undoes the work, keeps the key
                 result, transfer_id = await operation(conn)
-            status_code, response = 201, result.model_dump(mode="json")
+            status_code, response = success_status, result.model_dump(mode="json")
         except DomainError as exc:
             if exc.retryable:
                 raise  # the whole transaction rolls back, so the key stays free

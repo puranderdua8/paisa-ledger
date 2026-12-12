@@ -236,14 +236,14 @@ async def test_an_unknown_caller_stores_nothing(client):
 async def test_a_crash_leaves_no_key_so_the_retry_runs(client, monkeypatch):
     a, b = await funded_pair(client)
     headers = idem(a.auth)
-    real_post = transfer_service._post
+    real_post = transfer_service._move_money
 
     async def post_then_crash(*args, **kwargs):
         await real_post(*args, **kwargs)
         raise RuntimeError("crash after the money was written, before COMMIT")
 
     with monkeypatch.context() as patch:
-        patch.setattr(transfer_service, "_post", post_then_crash)
+        patch.setattr(transfer_service, "_move_money", post_then_crash)
         crashed = await client.post("/transfers", json=body(a, b, 500), headers=headers)
 
     assert crashed.status_code == 500

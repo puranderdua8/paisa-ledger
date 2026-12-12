@@ -7,8 +7,11 @@ Isolation is READ COMMITTED plus SELECT ... FOR UPDATE:
    transfers can never wait on each other in a cycle.
 3. Check the balance that the lock returned. It is the latest committed one: after
    waiting for a lock, READ COMMITTED re-reads the row.
-4. Insert the transfer and its two ledger entries, and update both balances.
-5. COMMIT. The deferred trigger proves the entries balance; the CHECK on
+4. Run the fraud rules (app/risk/rules.py) under those locks. A "hold" rule makes the
+   transfer 'held': it is recorded, but writes no entries and moves no money until an admin
+   releases it. A held transfer does not reserve funds.
+5. Insert the transfer and, unless held, its two ledger entries, and update both balances.
+6. COMMIT. The deferred trigger proves the entries balance; the CHECK on
    accounts.balance is the backstop against an overdraft.
 
 Each public function opens its transaction with conn.transaction(). If the caller
@@ -19,8 +22,10 @@ requests: app/idempotency.py owns the outer transaction and its COMMIT.
 from dataclasses import dataclass
 
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 
 from app.errors import DomainError
+from app.risk import rules
 
 LOCK_TIMEOUT = "5s"
 
@@ -74,10 +79,18 @@ def _require_funds(account: Account, amount: int) -> None:
         raise DomainError("INSUFFICIENT_FUNDS", "wallet balance is too low")
 
 
-async def _post(
+# A constant: the f-strings that splice it in carry no user input (hence the noqa: S608).
+_TRANSFER_COLUMNS = (
+    "id, type, status, amount, from_account_id, to_account_id, note, "
+    "parent_transfer_id, reverses_transfer_id, created_at, posted_at"
+)
+
+
+async def _insert_transfer(
     conn: AsyncConnection,
     *,
     type_: str,
+    status: str,
     amount: int,
     source_id: int,
     destination_id: int,
@@ -86,26 +99,32 @@ async def _post(
     parent_transfer_id: int | None = None,
     reverses_transfer_id: int | None = None,
 ) -> dict:
-    """Write one posted transfer. Both accounts must already be locked by the caller."""
     cur = await conn.execute(
-        "INSERT INTO transfers (type, status, amount, from_account_id, to_account_id, note, "
+        "INSERT INTO transfers (type, status, amount, from_account_id, to_account_id, note, "  # noqa: S608
         "    initiated_by, parent_transfer_id, reverses_transfer_id, posted_at) "
-        "VALUES (%s, 'posted', %s, %s, %s, %s, %s, %s, %s, now()) "
-        "RETURNING id, type, status, amount, from_account_id, to_account_id, note, "
-        "    parent_transfer_id, reverses_transfer_id, created_at, posted_at",
-        (
-            type_,
-            amount,
-            source_id,
-            destination_id,
-            note,
-            initiated_by,
-            parent_transfer_id,
-            reverses_transfer_id,
-        ),
+        "VALUES (%(type)s, %(status)s::transfer_status, %(amount)s, %(src)s, %(dst)s, "
+        "    %(note)s, %(by)s, %(parent)s, %(reverses)s, "
+        "    CASE WHEN %(status)s::transfer_status = 'posted' THEN now() END) "
+        f"RETURNING {_TRANSFER_COLUMNS}",
+        {
+            "type": type_,
+            "status": status,
+            "amount": amount,
+            "src": source_id,
+            "dst": destination_id,
+            "note": note,
+            "by": initiated_by,
+            "parent": parent_transfer_id,
+            "reverses": reverses_transfer_id,
+        },
     )
-    transfer = await cur.fetchone()
+    return await cur.fetchone()
 
+
+async def _move_money(conn: AsyncConnection, transfer: dict) -> None:
+    """Write a posted transfer's two entries and both balances. Accounts must be locked."""
+    source_id, destination_id = transfer["from_account_id"], transfer["to_account_id"]
+    amount = transfer["amount"]
     # clock_timestamp(), not now(): now() is when the transaction began, which may be before
     # it waited for the lock. Taken under the lock, entry times follow each account's history.
     await conn.execute(
@@ -120,7 +139,19 @@ async def _post(
     await conn.execute(
         "UPDATE accounts SET balance = balance + %s WHERE id = %s", (amount, destination_id)
     )
-    return transfer
+
+
+async def _flag(conn: AsyncConnection, transfer_id: int, hits: list[rules.Hit]) -> None:
+    for hit in hits:
+        await conn.execute(
+            "INSERT INTO risk_flags (transfer_id, rule_code, action, details) "
+            "VALUES (%s, %s, %s, %s)",
+            (transfer_id, hit.code, hit.action, Jsonb(hit.details)),
+        )
+
+
+def _status_for(hits: list[rules.Hit]) -> str:
+    return "held" if any(hit.action == "hold" for hit in hits) else "posted"
 
 
 async def top_up(
@@ -137,15 +168,21 @@ async def top_up(
         _require_own_wallet(wallet, user_id)
         _require_active(wallet)
 
-        return await _post(
+        hits = await rules.evaluate(conn, rules.Payment("topup", cash_in, None, wallet_id, amount))
+        transfer = await _insert_transfer(
             conn,
             type_="topup",
+            status=_status_for(hits),
             amount=amount,
             source_id=cash_in,
             destination_id=wallet_id,
             initiated_by=actor,
             note=note,
         )
+        if transfer["status"] == "posted":
+            await _move_money(conn, transfer)
+        await _flag(conn, transfer["id"], hits)
+        return transfer
 
 
 async def pay(
@@ -175,15 +212,23 @@ async def pay(
         _require_active(destination)
         _require_funds(source, amount)
 
-        return await _post(
+        hits = await rules.evaluate(
+            conn, rules.Payment("p2p", from_wallet_id, user_id, to_wallet_id, amount)
+        )
+        transfer = await _insert_transfer(
             conn,
             type_="p2p",
+            status=_status_for(hits),
             amount=amount,
             source_id=from_wallet_id,
             destination_id=to_wallet_id,
             initiated_by=actor,
             note=note,
         )
+        if transfer["status"] == "posted":
+            await _move_money(conn, transfer)
+        await _flag(conn, transfer["id"], hits)
+        return transfer
 
 
 async def withdraw(
@@ -198,6 +243,7 @@ async def withdraw(
     """Money leaves: wallet -> cash_out, plus a linked wallet -> fee_revenue transfer.
 
     Both are written in one transaction, so there is never a withdrawal without its fee.
+    The rules judge the withdrawn amount, not the fee.
     """
     actor = f"user:{user_id}"
     async with conn.transaction():
@@ -212,26 +258,37 @@ async def withdraw(
         _require_active(wallet)
         _require_funds(wallet, amount + fee)
 
-        withdrawal = await _post(
+        hits = await rules.evaluate(
+            conn, rules.Payment("withdrawal", wallet_id, user_id, cash_out, amount)
+        )
+        status = _status_for(hits)  # the fee is held and released with its withdrawal
+        withdrawal = await _insert_transfer(
             conn,
             type_="withdrawal",
+            status=status,
             amount=amount,
             source_id=wallet_id,
             destination_id=cash_out,
             initiated_by=actor,
             note=note,
         )
+        if status == "posted":
+            await _move_money(conn, withdrawal)
         fee_transfer = None
         if fee:
-            fee_transfer = await _post(
+            fee_transfer = await _insert_transfer(
                 conn,
                 type_="fee",
+                status=status,
                 amount=fee,
                 source_id=wallet_id,
                 destination_id=fee_revenue,
                 initiated_by=actor,
                 parent_transfer_id=withdrawal["id"],
             )
+            if status == "posted":
+                await _move_money(conn, fee_transfer)
+        await _flag(conn, withdrawal["id"], hits)
         return withdrawal, fee_transfer
 
 
@@ -267,9 +324,10 @@ async def reverse(
         # A correction is allowed on a frozen wallet, but it still cannot overdraw one.
         _require_funds(accounts[source_id], original["amount"])
 
-        reversal = await _post(
+        reversal = await _insert_transfer(
             conn,
             type_="reversal",
+            status="posted",
             amount=original["amount"],
             source_id=source_id,
             destination_id=destination_id,
@@ -277,5 +335,83 @@ async def reverse(
             note=reason,
             reverses_transfer_id=transfer_id,
         )
+        await _move_money(conn, reversal)
         await conn.execute("UPDATE transfers SET status = 'reversed' WHERE id = %s", (transfer_id,))
         return reversal
+
+
+async def _lock_held(conn: AsyncConnection, transfer_id: int) -> list[dict]:
+    """The held transfer and, for a withdrawal, its held fee: locked, parent first.
+
+    Only admin actions lock transfer rows, and always before account rows, so a release
+    cannot deadlock against a payment, and two admins cannot act on one transfer at once.
+    """
+    cur = await conn.execute(
+        f"SELECT {_TRANSFER_COLUMNS} FROM transfers WHERE id = %s FOR UPDATE",  # noqa: S608
+        (transfer_id,),
+    )
+    transfer = await cur.fetchone()
+    if transfer is None:
+        raise DomainError("TRANSFER_NOT_FOUND", "transfer not found", 404)
+    if transfer["type"] == "fee":
+        raise DomainError("NOT_REVIEWABLE", "a fee is released or rejected with its withdrawal")
+    if transfer["status"] != "held":
+        raise DomainError("NOT_HELD", f"transfer is {transfer['status']}, not held", 409)
+    cur = await conn.execute(
+        f"SELECT {_TRANSFER_COLUMNS} FROM transfers "  # noqa: S608
+        " WHERE parent_transfer_id = %s AND status = 'held' ORDER BY id FOR UPDATE",
+        (transfer_id,),
+    )
+    return [transfer, *await cur.fetchall()]
+
+
+async def _set_status(conn: AsyncConnection, transfer_id: int, status: str) -> dict:
+    cur = await conn.execute(
+        "UPDATE transfers SET status = %(status)s::transfer_status, "  # noqa: S608
+        "       posted_at = CASE WHEN %(status)s::transfer_status = 'posted' THEN now() END "
+        f" WHERE id = %(id)s RETURNING {_TRANSFER_COLUMNS}",
+        {"status": status, "id": transfer_id},
+    )
+    return await cur.fetchone()
+
+
+async def release(
+    conn: AsyncConnection, *, transfer_id: int, actor: str, reason: str | None = None
+) -> dict:
+    """Post a held transfer: lock, check the balance again, then move the money.
+
+    The rules are not run again: releasing is the admin's decision to override them. If the
+    money has been spent in the meantime, the transfer is rejected instead.
+    """
+    async with conn.transaction():
+        await _set_context(conn, actor, reason or "")
+        held = await _lock_held(conn, transfer_id)
+        ids = {t[side] for t in held for side in ("from_account_id", "to_account_id")}
+        accounts = await _lock_accounts(conn, sorted(ids))
+        for account in accounts.values():
+            _require_active(account)
+
+        source = accounts[held[0]["from_account_id"]]
+        total = sum(t["amount"] for t in held)
+        if source.kind == "user_wallet" and source.balance < total:
+            await _set_context(conn, actor, "INSUFFICIENT_FUNDS")
+            rejected = [await _set_status(conn, t["id"], "rejected") for t in held]
+            return rejected[0]
+
+        posted = []
+        for t in held:
+            row = await _set_status(conn, t["id"], "posted")
+            await _move_money(conn, row)
+            posted.append(row)
+        return posted[0]
+
+
+async def reject(
+    conn: AsyncConnection, *, transfer_id: int, actor: str, reason: str | None = None
+) -> dict:
+    """Refuse a held transfer. No money ever moved, so there is nothing to undo."""
+    async with conn.transaction():
+        await _set_context(conn, actor, reason or "")
+        held = await _lock_held(conn, transfer_id)
+        rejected = [await _set_status(conn, t["id"], "rejected") for t in held]
+        return rejected[0]
