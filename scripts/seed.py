@@ -20,7 +20,8 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 
 USERS = 1_000
-WALLETS_PER_USER = 2  # 2,000 wallets
+WALLETS = 2_000
+WALLETS_PER_USER = WALLETS // USERS
 TRANSFERS = 100_000
 DEFAULT_URL = "postgresql://ledger_owner:owner@localhost:5544/paisa"
 HISTORY = timedelta(days=90)

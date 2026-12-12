@@ -37,10 +37,16 @@ def owner_url(database: str) -> str:
     return url_for(database, "ledger_owner", "owner")
 
 
+def drop(database: str) -> None:
+    with psycopg.connect(admin_url(), autocommit=True) as conn:
+        name = sql.Identifier(database)
+        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
+
+
 def create(database: str) -> None:
+    drop(database)
     name = sql.Identifier(database)
     with psycopg.connect(admin_url(), autocommit=True) as conn:
-        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
         conn.execute(sql.SQL("CREATE DATABASE {} OWNER ledger_owner").format(name))
 
     # The same schema grants the init script gives paisa_test.
