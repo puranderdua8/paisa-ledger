@@ -12,11 +12,11 @@ hardware; the shape of each plan is the point.
 
 | Check | With `ledger_entries_transfer_idx` | Without it | Uses it |
 |---|---|---|---|
-| 1. `global_balance` | 50 ms | 48 ms | no |
-| 2. `transfer_balance` | 781 ms | 715 ms | yes |
-| 3. `stored_balance` | 96 ms | 72 ms | no |
-| 4. `overdraft` | 111 ms | 113 ms | no |
-| 5. `orphans` | 348 ms | 339 ms | no |
+| 1. `global_balance` | 51 ms | 51 ms | no |
+| 2. `transfer_balance` | 759 ms | 796 ms | yes |
+| 3. `stored_balance` | 73 ms | 71 ms | no |
+| 4. `overdraft` | 133 ms | 114 ms | no |
+| 5. `orphans` | 347 ms | 345 ms | no |
 
 All five take 1.4 s together.
 
@@ -36,8 +36,8 @@ transfer balances looks up that transfer's entries at every COMMIT that writes m
 
 | Lookup of one transfer's entries | Time |
 |---|---|
-| with the index | 0.03 ms |
-| without it | 18 ms |
+| with the index | 0.02 ms |
+| without it | 17 ms |
 
 Without it, every payment would scan the whole ledger while holding its wallet locks.
 
@@ -46,51 +46,51 @@ tables, so payments continue while it reads. Its cost grows linearly with the le
 next step, when that matters, is to check only entries since the last clean run and keep a
 running balance per account.
 
-<details><summary>Check 1: global_balance · 49.5 ms</summary>
+<details><summary>Check 1: global_balance · 51.2 ms</summary>
 
 ```
-Subquery Scan on totals (actual time=48.093..49.485 rows=0 loops=1)
-  Buffers: shared hit=96 read=9624 written=96
-  ->  Finalize Aggregate (actual time=48.092..49.484 rows=0 loops=1)
+Subquery Scan on totals (actual time=49.155..51.137 rows=0 loops=1)
+  Buffers: shared hit=7008 read=2774
+  ->  Finalize Aggregate (actual time=49.154..51.136 rows=0 loops=1)
         Filter: ((COALESCE(sum(ledger_entries.amount) FILTER (WHERE (ledger_entries.direction = 'debit'::entry_direction)), '0'::numeric))::bigint <> (COALESCE(sum(ledger_entries.amount) FILTER (WHERE (ledger_entries.direction = 'credit'::entry_direction)), '0'::numeric))::bigint)
         Rows Removed by Filter: 1
-        Buffers: shared hit=96 read=9624 written=96
-        ->  Gather (actual time=47.941..49.475 rows=3 loops=1)
+        Buffers: shared hit=7008 read=2774
+        ->  Gather (actual time=49.050..51.126 rows=3 loops=1)
               Workers Planned: 2
               Workers Launched: 2
-              Buffers: shared hit=96 read=9624 written=96
-              ->  Partial Aggregate (actual time=46.126..46.127 rows=1 loops=3)
-                    Buffers: shared hit=96 read=9624 written=96
-                    ->  Parallel Seq Scan on ledger_entries (actual time=0.061..24.089 rows=346667 loops=3)
-                          Buffers: shared hit=96 read=9624 written=96
-Planning Time: 0.060 ms
-Execution Time: 49.519 ms
+              Buffers: shared hit=7008 read=2774
+              ->  Partial Aggregate (actual time=47.226..47.227 rows=1 loops=3)
+                    Buffers: shared hit=7008 read=2774
+                    ->  Parallel Seq Scan on ledger_entries (actual time=0.015..25.155 rows=346667 loops=3)
+                          Buffers: shared hit=7008 read=2774
+Planning Time: 0.069 ms
+Execution Time: 51.178 ms
 ```
 
 </details>
 
-<details><summary>Check 2: transfer_balance · 781.3 ms</summary>
+<details><summary>Check 2: transfer_balance · 759.5 ms</summary>
 
 ```
-Subquery Scan on sums (actual time=781.159..781.168 rows=0 loops=1)
-  Buffers: shared hit=8 read=20120 written=57
-  ->  GroupAggregate (actual time=781.159..781.162 rows=0 loops=1)
+Subquery Scan on sums (actual time=759.318..759.321 rows=0 loops=1)
+  Buffers: shared hit=10 read=20118 written=760
+  ->  GroupAggregate (actual time=759.317..759.318 rows=0 loops=1)
         Group Key: t.id
         Filter: ((t.status = ANY ('{held,rejected}'::transfer_status[])) OR (count(*) <> 2) OR (count(*) FILTER (WHERE ((e.amount = t.amount) AND (((e.direction = 'debit'::entry_direction) AND (e.account_id = t.from_account_id)) OR ((e.direction = 'credit'::entry_direction) AND (e.account_id = t.to_account_id))))) <> 2) OR (count(DISTINCT e.direction) <> 2))
         Rows Removed by Filter: 520000
-        Buffers: shared hit=8 read=20120 written=57
-        ->  Incremental Sort (actual time=0.046..510.865 rows=1040000 loops=1)
+        Buffers: shared hit=10 read=20118 written=760
+        ->  Incremental Sort (actual time=0.054..491.947 rows=1040000 loops=1)
               Sort Key: t.id, e.direction
               Presorted Key: t.id
               Full-sort Groups: 32500  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
-              Buffers: shared hit=8 read=20120 written=57
-              ->  Merge Join (actual time=0.028..359.813 rows=1040000 loops=1)
+              Buffers: shared hit=10 read=20118 written=760
+              ->  Merge Join (actual time=0.033..343.751 rows=1040000 loops=1)
                     Merge Cond: (t.id = e.transfer_id)
-                    Buffers: shared hit=8 read=20120 written=57
-                    ->  Index Scan using transfers_pkey on transfers t (actual time=0.011..67.579 rows=520000 loops=1)
-                          Buffers: shared hit=5 read=7839 written=16
-                    ->  Index Scan using ledger_entries_transfer_idx on ledger_entries e (actual time=0.014..122.608 rows=1040000 loops=1)
-                          Buffers: shared hit=3 read=12281 written=41
+                    Buffers: shared hit=10 read=20118 written=760
+                    ->  Index Scan using transfers_pkey on transfers t (actual time=0.020..63.493 rows=520000 loops=1)
+                          Buffers: shared hit=6 read=7838 written=315
+                    ->  Index Scan using ledger_entries_transfer_idx on ledger_entries e (actual time=0.012..114.870 rows=1040000 loops=1)
+                          Buffers: shared hit=4 read=12280 written=445
   SubPlan 1
     ->  Aggregate (never executed)
           ->  Sort (never executed)
@@ -109,188 +109,188 @@ Subquery Scan on sums (actual time=781.159..781.168 rows=0 loops=1)
                             ->  Index Scan using ledger_entries_transfer_idx on ledger_entries ledger_entries_1 (never executed)
                                   Index Cond: (transfer_id = sums.id)
 Planning:
-  Buffers: shared hit=11 read=6
-Planning Time: 0.427 ms
-Execution Time: 781.341 ms
+  Buffers: shared hit=12 read=5
+Planning Time: 0.411 ms
+Execution Time: 759.463 ms
 ```
 
 </details>
 
-<details><summary>Check 3: stored_balance · 96.2 ms</summary>
+<details><summary>Check 3: stored_balance · 73.5 ms</summary>
 
 ```
-Merge Left Join (actual time=94.687..96.085 rows=0 loops=1)
+Merge Left Join (actual time=72.252..73.322 rows=0 loops=1)
   Merge Cond: (a.id = ledger_entries.account_id)
   Filter: (a.balance <> COALESCE(((sum(CASE ledger_entries.direction WHEN 'credit'::entry_direction THEN ledger_entries.amount ELSE (- ledger_entries.amount) END))::bigint), '0'::bigint))
   Rows Removed by Filter: 2003
-  Buffers: shared hit=8077 read=1697
-  ->  Index Scan using accounts_pkey on accounts a (actual time=0.015..0.326 rows=2003 loops=1)
+  Buffers: shared hit=8059 read=1777
+  ->  Index Scan using accounts_pkey on accounts a (actual time=0.011..0.237 rows=2003 loops=1)
         Buffers: shared hit=38
-  ->  Materialize (actual time=91.357..95.318 rows=2003 loops=1)
-        Buffers: shared hit=8039 read=1697
-        ->  Finalize GroupAggregate (actual time=91.355..95.026 rows=2003 loops=1)
+  ->  Materialize (actual time=69.271..72.680 rows=2003 loops=1)
+        Buffers: shared hit=8021 read=1777
+        ->  Finalize GroupAggregate (actual time=69.268..72.413 rows=2003 loops=1)
               Group Key: ledger_entries.account_id
-              Buffers: shared hit=8039 read=1697
-              ->  Gather Merge (actual time=91.344..93.470 rows=6009 loops=1)
+              Buffers: shared hit=8021 read=1777
+              ->  Gather Merge (actual time=69.261..71.009 rows=6009 loops=1)
                     Workers Planned: 2
                     Workers Launched: 2
-                    Buffers: shared hit=8039 read=1697
-                    ->  Sort (actual time=88.389..88.508 rows=2003 loops=3)
+                    Buffers: shared hit=8021 read=1777
+                    ->  Sort (actual time=66.721..66.822 rows=2003 loops=3)
                           Sort Key: ledger_entries.account_id
                           Sort Method: quicksort  Memory: 158kB
-                          Buffers: shared hit=8039 read=1697
+                          Buffers: shared hit=8021 read=1777
                           Worker 0:  Sort Method: quicksort  Memory: 158kB
                           Worker 1:  Sort Method: quicksort  Memory: 158kB
-                          ->  Partial HashAggregate (actual time=87.546..87.846 rows=2003 loops=3)
+                          ->  Partial HashAggregate (actual time=66.096..66.355 rows=2003 loops=3)
                                 Group Key: ledger_entries.account_id
                                 Batches: 1  Memory Usage: 625kB
-                                Buffers: shared hit=8023 read=1697
+                                Buffers: shared hit=8005 read=1777
                                 Worker 0:  Batches: 1  Memory Usage: 625kB
                                 Worker 1:  Batches: 1  Memory Usage: 625kB
-                                ->  Parallel Seq Scan on ledger_entries (actual time=0.021..28.537 rows=346667 loops=3)
-                                      Buffers: shared hit=8023 read=1697
-Planning Time: 0.118 ms
-Execution Time: 96.219 ms
+                                ->  Parallel Seq Scan on ledger_entries (actual time=0.040..22.892 rows=346667 loops=3)
+                                      Buffers: shared hit=8005 read=1777
+Planning Time: 0.174 ms
+Execution Time: 73.455 ms
 ```
 
 </details>
 
-<details><summary>Check 4: overdraft · 111.3 ms</summary>
+<details><summary>Check 4: overdraft · 133.2 ms</summary>
 
 ```
-Finalize GroupAggregate (actual time=109.828..111.127 rows=0 loops=1)
+Finalize GroupAggregate (actual time=131.060..133.022 rows=0 loops=1)
   Group Key: a.id
   Filter: (sum(CASE e.direction WHEN 'credit'::entry_direction THEN e.amount ELSE (- e.amount) END) < '0'::numeric)
   Rows Removed by Filter: 2000
-  Buffers: shared hit=8573 read=1313
-  ->  Gather Merge (actual time=107.949..109.895 rows=6000 loops=1)
+  Buffers: shared hit=8555 read=1393
+  ->  Gather Merge (actual time=129.122..131.765 rows=6000 loops=1)
         Workers Planned: 2
         Workers Launched: 2
-        Buffers: shared hit=8573 read=1313
-        ->  Sort (actual time=105.880..105.994 rows=2000 loops=3)
+        Buffers: shared hit=8555 read=1393
+        ->  Sort (actual time=126.500..126.622 rows=2000 loops=3)
               Sort Key: a.id
               Sort Method: quicksort  Memory: 158kB
-              Buffers: shared hit=8573 read=1313
+              Buffers: shared hit=8555 read=1393
               Worker 0:  Sort Method: quicksort  Memory: 158kB
               Worker 1:  Sort Method: quicksort  Memory: 158kB
-              ->  Partial HashAggregate (actual time=105.239..105.500 rows=2000 loops=3)
+              ->  Partial HashAggregate (actual time=125.856..126.121 rows=2000 loops=3)
                     Group Key: a.id
                     Batches: 1  Memory Usage: 625kB
-                    Buffers: shared hit=8557 read=1313
+                    Buffers: shared hit=8539 read=1393
                     Worker 0:  Batches: 1  Memory Usage: 625kB
                     Worker 1:  Batches: 1  Memory Usage: 625kB
-                    ->  Hash Join (actual time=0.427..71.002 rows=316798 loops=3)
+                    ->  Hash Join (actual time=0.468..82.371 rows=316798 loops=3)
                           Hash Cond: (e.account_id = a.id)
-                          Buffers: shared hit=8557 read=1313
-                          ->  Parallel Seq Scan on ledger_entries e (actual time=0.015..22.253 rows=346667 loops=3)
-                                Buffers: shared hit=8407 read=1313
-                          ->  Hash (actual time=0.402..0.403 rows=2000 loops=3)
+                          Buffers: shared hit=8539 read=1393
+                          ->  Parallel Seq Scan on ledger_entries e (actual time=0.015..26.441 rows=346667 loops=3)
+                                Buffers: shared hit=8389 read=1393
+                          ->  Hash (actual time=0.443..0.443 rows=2000 loops=3)
                                 Buckets: 2048  Batches: 1  Memory Usage: 95kB
                                 Buffers: shared hit=150
-                                ->  Seq Scan on accounts a (actual time=0.031..0.202 rows=2000 loops=3)
+                                ->  Seq Scan on accounts a (actual time=0.051..0.227 rows=2000 loops=3)
                                       Filter: (kind = 'user_wallet'::account_kind)
                                       Rows Removed by Filter: 3
                                       Buffers: shared hit=150
 Planning:
   Buffers: shared hit=14
-Planning Time: 0.181 ms
-Execution Time: 111.256 ms
+Planning Time: 0.217 ms
+Execution Time: 133.150 ms
 ```
 
 </details>
 
-<details><summary>Check 5: orphans · 347.6 ms</summary>
+<details><summary>Check 5: orphans · 346.7 ms</summary>
 
 ```
-Gather (actual time=330.527..347.456 rows=0 loops=1)
+Gather (actual time=331.683..346.650 rows=0 loops=1)
   Workers Planned: 2
   Workers Launched: 2
-  Buffers: shared hit=28782 read=3718, temp read=15386 written=15444
-  ->  Parallel Append (actual time=327.757..327.933 rows=0 loops=3)
-        Buffers: shared hit=28782 read=3718, temp read=15386 written=15444
-        ->  Parallel Hash Anti Join (actual time=135.259..135.433 rows=0 loops=3)
+  Buffers: shared hit=28720 read=3918, temp read=15386 written=15460
+  ->  Parallel Append (actual time=328.922..329.077 rows=0 loops=3)
+        Buffers: shared hit=28720 read=3918, temp read=15386 written=15460
+        ->  Parallel Hash Anti Join (actual time=135.820..135.973 rows=0 loops=3)
               Hash Cond: (t.id = e.transfer_id)
-              Buffers: shared hit=14357 read=1843, temp read=6935 written=6968
-              ->  Parallel Seq Scan on transfers t (actual time=0.021..16.860 rows=173333 loops=3)
+              Buffers: shared hit=14326 read=1943, temp read=6935 written=6988
+              ->  Parallel Seq Scan on transfers t (actual time=0.017..17.329 rows=173333 loops=3)
                     Filter: (status = ANY ('{posted,reversed}'::transfer_status[]))
-                    Buffers: shared hit=5506 read=914
-              ->  Parallel Hash (actual time=63.043..63.044 rows=346667 loops=3)
-                    Buckets: 262144  Batches: 8  Memory Usage: 7200kB
-                    Buffers: shared hit=8791 read=929, temp written=3124
-                    ->  Parallel Seq Scan on ledger_entries e (actual time=0.028..77.572 rows=1040000 loops=1)
-                          Buffers: shared hit=8791 read=929
-        ->  Hash Left Join (actual time=288.743..288.746 rows=0 loops=2)
+                    Buffers: shared hit=5493 read=934
+              ->  Parallel Hash (actual time=60.829..60.829 rows=346667 loops=3)
+                    Buckets: 262144  Batches: 8  Memory Usage: 7168kB
+                    Buffers: shared hit=8773 read=1009, temp written=3124
+                    ->  Parallel Seq Scan on ledger_entries e (actual time=0.018..75.457 rows=1040000 loops=1)
+                          Buffers: shared hit=8773 read=1009
+        ->  Hash Left Join (actual time=289.650..289.653 rows=0 loops=2)
               Hash Cond: (e_1.account_id = a.id)
               Filter: ((t_1.id IS NULL) OR (a.id IS NULL))
               Rows Removed by Filter: 520000
-              Buffers: shared hit=14425 read=1875, temp read=8451 written=8476
-              ->  Parallel Hash Left Join (actual time=159.444..244.192 rows=520000 loops=2)
+              Buffers: shared hit=14394 read=1975, temp read=8451 written=8472
+              ->  Parallel Hash Left Join (actual time=157.149..245.087 rows=520000 loops=2)
                     Hash Cond: (e_1.transfer_id = t_1.id)
-                    Buffers: shared hit=14325 read=1875, temp read=8451 written=8476
-                    ->  Parallel Seq Scan on ledger_entries e_1 (actual time=0.004..40.035 rows=520000 loops=2)
-                          Buffers: shared hit=8823 read=897
-                    ->  Parallel Hash (actual time=49.633..49.633 rows=260000 loops=2)
+                    Buffers: shared hit=14294 read=1975, temp read=8451 written=8472
+                    ->  Parallel Seq Scan on ledger_entries e_1 (actual time=0.006..38.668 rows=520000 loops=2)
+                          Buffers: shared hit=8805 read=977
+                    ->  Parallel Hash (actual time=50.219..50.220 rows=260000 loops=2)
                           Buckets: 262144  Batches: 4  Memory Usage: 7168kB
-                          Buffers: shared hit=5442 read=978, temp written=1348
-                          ->  Parallel Seq Scan on transfers t_1 (actual time=0.017..20.077 rows=260000 loops=2)
-                                Buffers: shared hit=5442 read=978
-              ->  Hash (actual time=0.421..0.421 rows=2003 loops=2)
+                          Buffers: shared hit=5429 read=998, temp written=1348
+                          ->  Parallel Seq Scan on transfers t_1 (actual time=0.016..20.447 rows=260000 loops=2)
+                                Buffers: shared hit=5429 read=998
+              ->  Hash (actual time=0.375..0.375 rows=2003 loops=2)
                     Buckets: 2048  Batches: 1  Memory Usage: 95kB
                     Buffers: shared hit=100
-                    ->  Seq Scan on accounts a (actual time=0.031..0.190 rows=2003 loops=2)
+                    ->  Seq Scan on accounts a (actual time=0.028..0.174 rows=2003 loops=2)
                           Buffers: shared hit=100
 Planning:
   Buffers: shared hit=48
-Planning Time: 0.421 ms
-Execution Time: 347.605 ms
+Planning Time: 0.412 ms
+Execution Time: 346.723 ms
 ```
 
 </details>
 
-<details><summary>Check 5 without the transfer_id index · 339.4 ms</summary>
+<details><summary>Check 5 without the transfer_id index · 344.8 ms</summary>
 
 ```
-Gather (actual time=325.170..339.307 rows=0 loops=1)
+Gather (actual time=330.352..344.752 rows=0 loops=1)
   Workers Planned: 2
   Workers Launched: 2
-  Buffers: shared hit=29550 read=2950, temp read=15388 written=15440
-  ->  Parallel Append (actual time=322.379..322.540 rows=0 loops=3)
-        Buffers: shared hit=29550 read=2950, temp read=15388 written=15440
-        ->  Parallel Hash Anti Join (actual time=131.830..131.989 rows=0 loops=3)
+  Buffers: shared hit=29488 read=3150, temp read=15389 written=15432
+  ->  Parallel Append (actual time=326.967..326.970 rows=0 loops=3)
+        Buffers: shared hit=29488 read=3150, temp read=15389 written=15432
+        ->  Parallel Hash Anti Join (actual time=133.830..133.832 rows=0 loops=3)
               Hash Cond: (t.id = e.transfer_id)
-              Buffers: shared hit=14741 read=1459, temp read=6936 written=6964
-              ->  Parallel Seq Scan on transfers t (actual time=0.019..16.718 rows=173333 loops=3)
+              Buffers: shared hit=14710 read=1559, temp read=6937 written=6968
+              ->  Parallel Seq Scan on transfers t (actual time=0.017..17.314 rows=173333 loops=3)
                     Filter: (status = ANY ('{posted,reversed}'::transfer_status[]))
-                    Buffers: shared hit=5698 read=722
-              ->  Parallel Hash (actual time=62.543..62.544 rows=346667 loops=3)
-                    Buckets: 262144  Batches: 8  Memory Usage: 7200kB
-                    Buffers: shared hit=8983 read=737, temp written=3124
-                    ->  Parallel Seq Scan on ledger_entries e (actual time=0.020..77.293 rows=1040000 loops=1)
-                          Buffers: shared hit=8983 read=737
-        ->  Hash Left Join (actual time=285.821..285.824 rows=0 loops=2)
+                    Buffers: shared hit=5685 read=742
+              ->  Parallel Hash (actual time=62.547..62.548 rows=346667 loops=3)
+                    Buckets: 262144  Batches: 8  Memory Usage: 7168kB
+                    Buffers: shared hit=8965 read=817, temp written=3124
+                    ->  Parallel Seq Scan on ledger_entries e (actual time=0.024..77.686 rows=1040000 loops=1)
+                          Buffers: shared hit=8965 read=817
+        ->  Hash Left Join (actual time=289.702..289.704 rows=0 loops=2)
               Hash Cond: (e_1.account_id = a.id)
               Filter: ((t_1.id IS NULL) OR (a.id IS NULL))
               Rows Removed by Filter: 520000
-              Buffers: shared hit=14809 read=1491, temp read=8452 written=8476
-              ->  Parallel Hash Left Join (actual time=159.717..242.348 rows=520000 loops=2)
+              Buffers: shared hit=14778 read=1591, temp read=8452 written=8464
+              ->  Parallel Hash Left Join (actual time=160.025..245.640 rows=520000 loops=2)
                     Hash Cond: (e_1.transfer_id = t_1.id)
-                    Buffers: shared hit=14709 read=1491, temp read=8452 written=8476
-                    ->  Parallel Seq Scan on ledger_entries e_1 (actual time=0.004..40.377 rows=520000 loops=2)
-                          Buffers: shared hit=9015 read=705
-                    ->  Parallel Hash (actual time=51.492..51.492 rows=260000 loops=2)
+                    Buffers: shared hit=14678 read=1591, temp read=8452 written=8464
+                    ->  Parallel Seq Scan on ledger_entries e_1 (actual time=0.003..39.758 rows=520000 loops=2)
+                          Buffers: shared hit=8997 read=785
+                    ->  Parallel Hash (actual time=51.429..51.430 rows=260000 loops=2)
                           Buckets: 262144  Batches: 4  Memory Usage: 7168kB
-                          Buffers: shared hit=5634 read=786, temp written=1348
-                          ->  Parallel Seq Scan on transfers t_1 (actual time=0.014..20.420 rows=260000 loops=2)
-                                Buffers: shared hit=5634 read=786
-              ->  Hash (actual time=0.441..0.442 rows=2003 loops=2)
+                          Buffers: shared hit=5621 read=806, temp written=1344
+                          ->  Parallel Seq Scan on transfers t_1 (actual time=0.021..20.947 rows=260000 loops=2)
+                                Buffers: shared hit=5621 read=806
+              ->  Hash (actual time=0.385..0.386 rows=2003 loops=2)
                     Buckets: 2048  Batches: 1  Memory Usage: 95kB
                     Buffers: shared hit=100
-                    ->  Seq Scan on accounts a (actual time=0.032..0.215 rows=2003 loops=2)
+                    ->  Seq Scan on accounts a (actual time=0.028..0.179 rows=2003 loops=2)
                           Buffers: shared hit=100
 Planning:
   Buffers: shared hit=32
-Planning Time: 0.399 ms
-Execution Time: 339.388 ms
+Planning Time: 0.431 ms
+Execution Time: 344.833 ms
 ```
 
 </details>
@@ -303,8 +303,8 @@ return the same rows.
 | Query | Time |
 |---|---|
 | first page (`OFFSET 0`) | 0.06 ms |
-| `OFFSET 100000` | 110 ms |
-| cursor (keyset) at the same place | 0.05 ms |
+| `OFFSET 100000` | 104 ms |
+| cursor (keyset) at the same place | 0.06 ms |
 
 `OFFSET` has no way to jump: every row before the page has to be produced and then thrown
 away. At this depth Postgres does not even walk the statement index. The plan below reads the
@@ -319,11 +319,11 @@ new entries arrive between pages. `OFFSET` stays in the API for simple page numb
 <details><summary>First page · 0.1 ms</summary>
 
 ```
-Limit (actual time=0.013..0.033 rows=20 loops=1)
+Limit (actual time=0.019..0.039 rows=20 loops=1)
   Buffers: shared hit=85
-  ->  Nested Loop (actual time=0.013..0.031 rows=20 loops=1)
+  ->  Nested Loop (actual time=0.019..0.038 rows=20 loops=1)
         Buffers: shared hit=85
-        ->  Index Scan using ledger_entries_account_time_idx on ledger_entries e (actual time=0.007..0.009 rows=20 loops=1)
+        ->  Index Scan using ledger_entries_account_time_idx on ledger_entries e (actual time=0.014..0.016 rows=20 loops=1)
               Index Cond: (account_id = '4'::smallint)
               Buffers: shared hit=5
         ->  Index Scan using transfers_pkey on transfers t (actual time=0.001..0.001 rows=1 loops=20)
@@ -331,43 +331,43 @@ Limit (actual time=0.013..0.033 rows=20 loops=1)
               Buffers: shared hit=80
 Planning:
   Buffers: shared hit=17
-Planning Time: 0.122 ms
-Execution Time: 0.058 ms
+Planning Time: 0.121 ms
+Execution Time: 0.056 ms
 ```
 
 </details>
 
-<details><summary>OFFSET 100000 · 109.7 ms</summary>
+<details><summary>OFFSET 100000 · 104.1 ms</summary>
 
 ```
-Limit (actual time=105.118..109.179 rows=20 loops=1)
-  Buffers: shared hit=14921 read=1369, temp read=1364 written=1367
-  ->  Gather Merge (actual time=89.696..106.210 rows=100020 loops=1)
+Limit (actual time=99.903..103.396 rows=20 loops=1)
+  Buffers: shared hit=15264 read=1095, temp read=1365 written=1368
+  ->  Gather Merge (actual time=84.508..100.380 rows=100020 loops=1)
         Workers Planned: 2
         Workers Launched: 2
-        Buffers: shared hit=14921 read=1369, temp read=1364 written=1367
-        ->  Sort (actual time=87.414..89.859 rows=33684 loops=3)
+        Buffers: shared hit=15264 read=1095, temp read=1365 written=1368
+        ->  Sort (actual time=82.547..84.990 rows=33718 loops=3)
               Sort Key: e.created_at DESC, e.id DESC
               Sort Method: external merge  Disk: 3664kB
-              Buffers: shared hit=14921 read=1369, temp read=1364 written=1367
-              Worker 0:  Sort Method: external merge  Disk: 3640kB
-              Worker 1:  Sort Method: external merge  Disk: 3608kB
-              ->  Parallel Hash Join (actual time=29.057..72.935 rows=50109 loops=3)
+              Buffers: shared hit=15264 read=1095, temp read=1365 written=1368
+              Worker 0:  Sort Method: external merge  Disk: 3624kB
+              Worker 1:  Sort Method: external merge  Disk: 3632kB
+              ->  Parallel Hash Join (actual time=26.671..68.603 rows=50109 loops=3)
                     Hash Cond: (t.id = e.transfer_id)
-                    Buffers: shared hit=14833 read=1369
-                    ->  Parallel Seq Scan on transfers t (actual time=0.018..11.851 rows=173333 loops=3)
-                          Buffers: shared hit=5559 read=861
-                    ->  Parallel Hash (actual time=28.361..28.361 rows=50109 loops=3)
+                    Buffers: shared hit=15176 read=1095
+                    ->  Parallel Seq Scan on transfers t (actual time=0.024..11.587 rows=173333 loops=3)
+                          Buffers: shared hit=5813 read=614
+                    ->  Parallel Hash (actual time=25.973..25.973 rows=50109 loops=3)
                           Buckets: 262144  Batches: 1  Memory Usage: 12704kB
-                          Buffers: shared hit=9212 read=508
-                          ->  Parallel Seq Scan on ledger_entries e (actual time=0.028..17.387 rows=50109 loops=3)
+                          Buffers: shared hit=9301 read=481
+                          ->  Parallel Seq Scan on ledger_entries e (actual time=0.018..16.514 rows=50109 loops=3)
                                 Filter: (account_id = '4'::smallint)
                                 Rows Removed by Filter: 296558
-                                Buffers: shared hit=9212 read=508
+                                Buffers: shared hit=9301 read=481
 Planning:
   Buffers: shared hit=17
-Planning Time: 0.230 ms
-Execution Time: 109.707 ms
+Planning Time: 0.250 ms
+Execution Time: 104.061 ms
 ```
 
 </details>
@@ -375,20 +375,57 @@ Execution Time: 109.707 ms
 <details><summary>Cursor at the same depth · 0.1 ms</summary>
 
 ```
-Limit (actual time=0.013..0.032 rows=20 loops=1)
+Limit (actual time=0.021..0.042 rows=20 loops=1)
   Buffers: shared hit=85
-  ->  Nested Loop (actual time=0.013..0.031 rows=20 loops=1)
+  ->  Nested Loop (actual time=0.021..0.040 rows=20 loops=1)
         Buffers: shared hit=85
-        ->  Index Scan using ledger_entries_account_time_idx on ledger_entries e (actual time=0.007..0.008 rows=20 loops=1)
-              Index Cond: ((account_id = '4'::smallint) AND (ROW(created_at, id) < ROW('2026-10-14 09:25:42.443325+00'::timestamp with time zone, 357689)))
+        ->  Index Scan using ledger_entries_account_time_idx on ledger_entries e (actual time=0.007..0.009 rows=20 loops=1)
+              Index Cond: ((account_id = '4'::smallint) AND (ROW(created_at, id) < ROW('2026-10-14 10:17:50.766889+00'::timestamp with time zone, 357689)))
               Buffers: shared hit=5
         ->  Index Scan using transfers_pkey on transfers t (actual time=0.001..0.001 rows=1 loops=20)
               Index Cond: (id = e.transfer_id)
               Buffers: shared hit=80
 Planning:
   Buffers: shared hit=17
-Planning Time: 0.136 ms
-Execution Time: 0.050 ms
+Planning Time: 0.148 ms
+Execution Time: 0.063 ms
 ```
 
 </details>
+
+## Fraud rule cost
+
+Time one rule adds to a transfer, over 500 runs of its query, client round
+trip included. These run while the wallet rows are locked, so they also lengthen the queue
+on a busy wallet. The amount is above every threshold and the payee is new, so no rule
+returns early; the daily limit is measured for an unverified user.
+
+| Rule | Index | Ordinary wallet p50 / p95 | Longest history p50 / p95 |
+|---|---|---|---|
+| `LARGE_AMOUNT` | none: no query | 0.00 / 0.00 ms | 0.00 / 0.00 ms |
+| `VELOCITY` | `transfers(from_account_id, created_at)` | 0.22 / 0.33 ms | 0.24 / 0.28 ms |
+| `NEW_PAYEE_HIGH_VALUE` | same index, `to_account_id` is in its `INCLUDE` | 0.27 / 0.30 ms | 31.55 / 41.10 ms |
+| `KYC_DAILY_LIMIT` | same index, `amount` is in its `INCLUDE` | 0.52 / 0.64 ms | 0.88 / 1.05 ms |
+
+`VELOCITY` and `KYC_DAILY_LIMIT` read only a time range of the index, so a long history does
+not slow them down. `NEW_PAYEE_HIGH_VALUE` looks for any earlier payment to that payee, and
+for a payee never paid before it has to pass every entry of the sender. It only runs above
+its threshold. An index on `(from_account_id, to_account_id)` would fix that, at the write
+cost measured below; it is not worth one yet. Fetching the enabled rules adds one more small
+query.
+
+## Index write cost
+
+20,000 payments written in one statement (a transfer, its audit row and two entries
+each) into the loaded tables, median of 5:
+
+| Secondary indexes | Time | Payments per second |
+|---|---|---|
+| all 5 in place | 1,989 ms | 10,054 |
+| dropped | 1,727 ms | 11,582 |
+
+The indexes cost 15% more time to write. Primary keys, unique
+constraints, foreign keys and triggers are in place in both rows. That price buys the
+statement page, the balance check at every COMMIT, the fraud rules and the review queue;
+without the `transfer_id` index alone, the lookup above is 701
+times slower.
