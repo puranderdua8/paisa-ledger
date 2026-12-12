@@ -1,4 +1,5 @@
-"""Background worker: one nightly job that reconciles the books and drops expired keys.
+"""Background worker: one nightly job that reconciles the books, explains new fraud flags
+and drops expired keys.
 
 The steps are independent: a failure in one is logged and the next still runs.
 """
@@ -13,6 +14,8 @@ from apscheduler.triggers.cron import CronTrigger
 from app import __version__, idempotency
 from app.config import Settings, get_settings
 from app.db import close_pool, get_pool, open_pool
+from app.explain import flags
+from app.llm import get_llm
 from app.recon import runner
 
 log = logging.getLogger("paisa.worker")
@@ -25,6 +28,11 @@ async def nightly() -> None:
         log.warning("reconciliation skipped: a run is already in progress")
     except Exception:
         log.exception("reconciliation failed")
+
+    try:
+        log.info("explained %s fraud flag(s)", await flags.explain_pending(get_llm()))
+    except Exception:
+        log.exception("explaining fraud flags failed")
 
     try:
         async with get_pool().connection() as conn:
